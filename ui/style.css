@@ -1481,6 +1481,16 @@ input[type="checkbox"]:checked::after {
 .settings-nav-item .section-ico { width: 22px; height: 22px; font-size: 11px; }
 .settings-nav-item.active .section-ico { color: var(--brand); }
 
+.settings-nav-item[data-section="general"] .section-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--brand-soft);
+  color: var(--brand-2);
+}
+
 .settings-sidebar-foot {
   margin-top: auto;
   padding: 10px 6px 2px;
@@ -1783,9 +1793,27 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--brand-2);
-  box-shadow: 0 0 0 3px rgba(66, 199, 182, 0.12);
+  background: var(--bad);
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.14);
 }
+
+.platform-pill.is-checking .platform-dot,
+.platform-pill.is-error .platform-dot {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.14);
+}
+.platform-pill.is-ready .platform-dot {
+  background: var(--good);
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14);
+}
+.platform-pill.is-preview .platform-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.14);
+}
+.platform-pill.is-error,
+.platform-pill.is-checking { color: #fca5a5; }
+.platform-pill.is-ready { color: var(--good); }
+.platform-pill.is-preview { color: var(--warn); }
 
 .card {
   background: linear-gradient(150deg, rgba(25, 36, 49, 0.98), rgba(20, 29, 40, 0.98));

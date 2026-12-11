@@ -37,6 +37,7 @@ const state = {
   settingsOpen: false,
   settingsSection: "general",
   platform: { id: detectedOs, label: detectedOs ? platformName(detectedOs) : "Detecting system", arch: "" },
+  systemCheck: "checking",
   statsPolling: false,
   statsTimer: null,
   statsUpdatedAt: null,
@@ -646,7 +647,7 @@ function renderStats() {
       "Needs attention";
     $("#scoreHeadline").textContent = headline;
     $("#scoreSub").textContent =
-      `${snap.os_name} ${snap.os_version} · ${snap.process_count} processes · up ${Math.floor(snap.uptime_secs / 3600)}h`;
+      `${snap.os_name} ${snap.os_version} · running for ${Math.floor(snap.uptime_secs / 3600)}h`;
   }
 }
 
@@ -662,7 +663,8 @@ async function pollStats() {
   state.statsPolling = true;
   try {
     const snapshot = await withTimeout(invoke("get_system_info"), 10000);
-    if (!snapshot || !Number.isFinite(snapshot.mem_total_bytes) || !Array.isArray(snapshot.disks)) {
+    if (!snapshot || !Number.isFinite(snapshot.mem_total_bytes) || snapshot.mem_total_bytes <= 0 ||
+        !Number.isFinite(snapshot.cpu_cores) || snapshot.cpu_cores <= 0 || !Array.isArray(snapshot.disks)) {
       throw new Error("The system monitor returned incomplete data.");
     }
     state.snapshot = snapshot;
@@ -672,10 +674,10 @@ async function pollStats() {
       renderPerformanceStats();
     }
     const clock = new Date(state.statsUpdatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    setStatsStatus(`${isTauri ? "Live system data" : "Preview data"} · Updated ${clock}`);
+    setStatsStatus(`${isTauri ? "Live system data" : "Preview data"} · Updated ${clock}`, false, isTauri ? "ready" : "preview");
   } catch (error) {
     const detail = String(error?.message || error || "Unknown system monitor error").trim();
-    setStatsStatus(state.snapshot ? `Refresh failed. Showing the last successful reading. ${detail}` : `Could not load system information. ${detail}`, true);
+    setStatsStatus(state.snapshot ? `Refresh failed. Showing the last successful reading. ${detail}` : `Could not load system information. ${detail}`, true, "error");
     if (!state.snapshot) {
       $("#scoreHeadline").textContent = "System stats are unavailable";
       $("#scoreSub").textContent = "Check that the app has permission to read system information, then try again.";
@@ -687,7 +689,8 @@ async function pollStats() {
   }
 }
 
-function setStatsStatus(message, error = false) {
+function setStatsStatus(message, error = false, phase) {
+  state.systemCheck = phase || (error ? "error" : state.snapshot ? "ready" : "checking");
   const status = $("#statsStatus");
   if (status) {
     status.textContent = message;
@@ -695,6 +698,21 @@ function setStatsStatus(message, error = false) {
   }
   const retry = $("#retryStatsBtn");
   if (retry) retry.classList.toggle("hidden", !error);
+  const pill = $("#platformPill");
+  const label = $("#platformLabel");
+  if (pill) {
+    pill.classList.remove("is-checking", "is-error", "is-ready", "is-preview");
+    pill.classList.add(`is-${state.systemCheck}`);
+    pill.title = state.systemCheck === "ready" ? "System check complete" :
+      state.systemCheck === "error" ? "System check failed" :
+      state.systemCheck === "preview" ? "Preview data; no system check was run" : "Checking system information";
+  }
+  if (label) {
+    label.textContent = state.systemCheck === "checking" ? "Checking system" :
+      state.systemCheck === "error" ? "System check failed" :
+      state.systemCheck === "preview" ? "Preview data" :
+      `${state.platform.label}${state.platform.arch ? ` · ${state.platform.arch}` : ""}`;
+  }
 }
 
 function renderPerformanceStats() {
@@ -1570,7 +1588,7 @@ function wire() {
   $("#gameTileBtn").addEventListener("click", () => setPage("game"));
   $("#retryStatsBtn").addEventListener("click", () => {
     $("#retryStatsBtn").classList.add("hidden");
-    setStatsStatus("Reconnecting to the system monitor…");
+    setStatsStatus("Reconnecting to the system monitor…", false, "checking");
     clearTimeout(state.statsTimer);
     pollStats();
   });
@@ -1686,7 +1704,7 @@ function updateGameBannerFromEvent(name) {
    Init
    ============================================================ */
 
-const FALLBACK_VERSION = "1.0.6";
+const FALLBACK_VERSION = "1.0.7";
 
 function platformName(id) {
   return ({ windows: "Windows", macos: "macOS", linux: "Linux" })[id] || "Desktop";
@@ -1704,7 +1722,7 @@ function applyPlatformInfo(info = {}) {
   state.platform = { id, label, arch };
 
   const pill = $("#platformLabel");
-  if (pill) pill.textContent = `${label} · ${arch}`;
+  if (pill && state.systemCheck === "ready") pill.textContent = `${label} · ${arch}`;
   const summary = $("#platformSupportSummary");
   if (summary) summary.textContent = `${label} (${arch}) is supported. Features that need Windows are marked and disabled on this system.`;
   const support = $("#platformSupportList");
@@ -1773,7 +1791,7 @@ async function init() {
   // Paint the build immediately. System metrics stay empty until the backend
   // returns real values; fabricated sample readings can be mistaken for live data.
   applyVersionLabel(FALLBACK_VERSION);
-  setStatsStatus("Connecting to the system monitor…");
+  setStatsStatus("Connecting to the system monitor…", false, "checking");
   if (state.platform.id) applyPlatformInfo({ os: state.platform.id, arch: "" });
 
   if (!isTauri) {

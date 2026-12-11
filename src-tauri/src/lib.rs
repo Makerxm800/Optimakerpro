@@ -24,7 +24,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(SysState {
-            system: Mutex::new(System::new_all()),
+            // The dashboard only needs system metrics. Avoid scanning every
+            // process before the first window appears.
+            system: Mutex::new(System::new()),
         })
         .invoke_handler(tauri::generate_handler![
             system_info::get_app_info,

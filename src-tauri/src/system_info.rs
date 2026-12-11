@@ -37,11 +37,10 @@ pub struct SystemSnapshot {
 }
 
 fn snapshot(sys: &mut System) -> SystemSnapshot {
-    // Refresh only the data this dashboard needs. A full refresh also rebuilds
-    // unrelated process details on every poll and can make startup feel stuck.
+    // Keep dashboard refreshes limited to system metrics. Process enumeration
+    // is expensive and belongs only in the on-demand process view.
     sys.refresh_cpu_usage();
     sys.refresh_memory();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
     let disks: Vec<DiskInfo> = Disks::new_with_refreshed_list()
         .list()
         .iter()

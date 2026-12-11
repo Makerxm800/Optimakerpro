@@ -1,6 +1,6 @@
 [package]
 name = "optimakerpro"
-version = "1.0.6"
+version = "1.0.7"
 description = "Optimakerpro — fast, lightweight cross-platform system utility"
 edition = "2021"
 rust-version = "1.77.2"
