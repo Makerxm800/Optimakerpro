@@ -3,13 +3,35 @@ name: Release build
 on:
   workflow_dispatch:
   push:
+    branches: ["main"]
     tags: ["optimakerpro-v*"]
 
 permissions:
   contents: write
 
 jobs:
+  prepare-release-tag:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create the versioned release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f "ref=refs/tags/optimakerpro-v${version}" -f "sha=${GITHUB_SHA}"
+
   build:
+    needs: [prepare-release-tag]
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/optimakerpro-v')) ||
+        github.event_name == 'workflow_dispatch' ||
+        needs.prepare-release-tag.result == 'success'
+      )
     strategy:
       fail-fast: false
       matrix:
