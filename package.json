@@ -1,8 +1,8 @@
 {
   "name": "optimakerpro",
   "private": true,
-  "version": "1.0.3",
-  "description": "Optimakerpro — a fast, lightweight PC optimizer for Windows (32-bit & 64-bit)",
+  "version": "1.0.6",
+  "description": "Optimakerpro — a fast, lightweight cross-platform system utility",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

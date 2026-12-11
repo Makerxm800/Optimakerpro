@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Optimakerpro</title>
-  <link rel="stylesheet" href="style.css?v=10" />
+  <link rel="stylesheet" href="style.css?v=13" />
   <link rel="icon" href="logo.png" />
 </head>
 <body>
@@ -54,6 +54,7 @@
       <header class="topbar">
         <h1 class="page-title" id="pageTitle">Dashboard</h1>
         <div class="topbar-actions">
+          <span class="platform-pill" id="platformPill" title="Detected operating system"><span class="platform-dot"></span><span id="platformLabel">Detecting system</span></span>
           <button class="chip" id="silentChip" title="Pauses auto-actions and notifications">
             <svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
             <span>Silent mode</span>
@@ -84,8 +85,11 @@
                 </div>
               </div>
               <div class="score-side">
-                <h2 id="scoreHeadline">Checking your system…</h2>
-                <p class="muted" id="scoreSub">Collecting live stats from your machine.</p>
+                <span class="eyebrow">SYSTEM HEALTH</span>
+                <h2 id="scoreHeadline">Connecting to your system…</h2>
+                <p class="muted" id="scoreSub">Live memory, processor, and storage details will appear here.</p>
+                <div class="stats-status" id="statsStatus" role="status" aria-live="polite">Starting system check…</div>
+                <button class="btn btn-sm hidden" id="retryStatsBtn" type="button">Try again</button>
                 <button class="btn btn-primary btn-lg" id="optimizeBtn">
                   <svg viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
                   Optimize now
@@ -94,6 +98,7 @@
                   <div class="bar"><i id="optimizeBar"></i></div>
                   <span class="mini-progress-label" id="optimizeStatus"></span>
                 </div>
+                <span class="boot-version muted" id="bootVersion">Optimakerpro</span>
               </div>
             </div>
 
@@ -139,7 +144,7 @@
               <div class="feature-icon"><svg viewBox="0 0 24 24"><path d="M6 19v-3"/><path d="M10 19v-3"/><path d="M14 19v-3"/><path d="M18 19v-3"/><path d="M2 15h20"/><path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/></svg></div>
               <div class="feature-text">
                 <strong>Auto Memory Boost</strong>
-                <span>Releases standby memory automatically when usage spikes</span>
+                <span id="memoryBoostSummary">Releases standby memory automatically when usage spikes</span>
               </div>
               <button class="switch" role="switch" aria-checked="false" data-setting="autoMemoryBoost" aria-label="Toggle Auto Memory Boost"><span class="knob"></span></button>
             </div>
@@ -264,6 +269,8 @@
 
         <!-- ============ GAME MODE ============ -->
         <section class="page" id="page-game">
+          <div class="platform-notice hidden" id="gameUnsupported" role="status"></div>
+          <div id="gameTools">
           <div class="card game-hero">
             <div class="game-hero-left">
               <div class="feature-icon big">
@@ -312,6 +319,7 @@
             </div>
           </div>
           <div class="tweaks-grid" id="tweaksGrid"></div>
+          </div>
         </section>
 
         <!-- ============ SETTINGS ============ -->
@@ -330,7 +338,6 @@
                 <nav class="settings-nav" id="settingsNav">
                   <button class="settings-nav-item active" data-section="general"><span class="section-ico">⚙</span>General</button>
                   <button class="settings-nav-item" data-section="features"><span class="section-ico">✦</span>Features</button>
-                  <button class="settings-nav-item" data-section="updates"><span class="section-ico">⬇</span>App updates</button>
                   <button class="settings-nav-item" data-section="about"><span class="section-ico">i</span>About</button>
                 </nav>
                 <div class="settings-sidebar-foot">
@@ -344,7 +351,7 @@
                   <div class="setting-row">
                     <div class="setting-text">
                       <strong>Launch on startup</strong>
-                      <span>Start Optimakerpro automatically when you sign in (Windows)</span>
+                      <span id="startupSettingSummary">Start Optimakerpro automatically when you sign in</span>
                     </div>
                     <button class="switch" role="switch" aria-checked="false" data-setting="launchOnStartup" aria-label="Toggle launch on startup"><span class="knob"></span></button>
                   </div>
@@ -394,8 +401,18 @@
                   </div>
                 </section>
 
-                <section class="settings-pane hidden" data-pane="updates">
-                  <h2>App updates</h2>
+                <section class="settings-pane hidden" data-pane="about">
+                  <h2>About</h2>
+                  <div class="about-body">
+                    <img src="logo.png" alt="Optimakerpro logo" draggable="false" />
+                    <div class="about-text">
+                      <strong id="aboutName">Optimakerpro</strong>
+                      <span id="aboutInfo">Checking version…</span>
+                      <span class="muted about-tag">A fast, lightweight PC optimizer. No accounts, no telemetry.</span>
+                    </div>
+                  </div>
+
+                  <h3 class="about-sub">Updates</h3>
                   <p class="muted" id="updateStatus">Current version: v—</p>
                   <div class="mini-progress hidden" id="updateProgressWrap">
                     <div class="bar"><i id="updateBar"></i></div>
@@ -412,18 +429,9 @@
                     </button>
                   </div>
                   <p class="update-note muted" id="updateNote"></p>
-                </section>
-
-                <section class="settings-pane hidden" data-pane="about">
-                  <h2>About</h2>
-                  <div class="about-body">
-                    <img src="logo.png" alt="Optimakerpro logo" draggable="false" />
-                    <div class="about-text">
-                      <strong id="aboutName">Optimakerpro</strong>
-                      <span id="aboutInfo">Checking version…</span>
-                      <span class="muted about-tag">A fast, lightweight PC optimizer. No accounts, no telemetry.</span>
-                    </div>
-                  </div>
+                  <h3 class="about-sub">Platform support</h3>
+                  <p class="muted" id="platformSupportSummary">Detecting your operating system…</p>
+                  <ul class="platform-support-list" id="platformSupportList"></ul>
                 </section>
               </div>
             </div>
@@ -440,6 +448,6 @@
   </div>
 
   <div class="toasts" id="toasts"></div>
-  <script src="main.js?v=10"></script>
+  <script src="main.js?v=13"></script>
 </body>
 </html>

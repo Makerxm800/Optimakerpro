@@ -14,6 +14,8 @@ const invoke = isTauri ? T.core.invoke.bind(T.core) : demoInvoke;
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+const userAgent = typeof navigator === "undefined" ? "" : `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+const detectedOs = /windows|win32|win64/.test(userAgent) ? "windows" : /macintosh|mac os|darwin/.test(userAgent) ? "macos" : userAgent.includes("linux") ? "linux" : null;
 
 const state = {
   settings: null,
@@ -34,6 +36,10 @@ const state = {
   // Settings overlay
   settingsOpen: false,
   settingsSection: "general",
+  platform: { id: detectedOs, label: detectedOs ? platformName(detectedOs) : "Detecting system", arch: "" },
+  statsPolling: false,
+  statsTimer: null,
+  statsUpdatedAt: null,
 };
 
 /* ============================================================
@@ -352,11 +358,11 @@ async function demoInvoke(cmd, args = {}) {
     case "save_settings":
       return args.newSettings;
     case "get_app_info":
-      return { name: "Optimakerpro", version: "1.0.3", os: "windows", arch: "x86_64" };
+      return { name: "Optimakerpro", version: "1.0.6", os: detectedOs || "windows", arch: "x86_64" };
     case "get_system_info":
       return {
-        os_name: "Windows",
-        os_version: "11 (preview data)",
+        os_name: platformName(detectedOs || "windows"),
+        os_version: "Preview data",
         arch: "x86_64",
         cpu_name: "Preview CPU 8-Core",
         cpu_cores: 8,
@@ -406,12 +412,12 @@ async function demoInvoke(cmd, args = {}) {
       return null;
     case "check_for_updates":
       return {
-        current_version: "1.0.2",
-        available: true,
-        version: "1.0.3",
-        notes: "Freeze-proof dashboard polling, visible update notifications, signed updater feed.",
-        download_size: 7_480_000,
-        message: null,
+        current_version: "1.0.6",
+        available: false,
+        version: null,
+        notes: "Clear live system status, platform-aware controls, and a refreshed dashboard.",
+        download_size: 0,
+        message: "You're on the latest version.",
       };
     case "get_tweak_catalog":
       return demoCatalog;
@@ -487,7 +493,7 @@ function setPage(page) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   $("#pageTitle").textContent = PAGE_TITLES[page] || "Optimakerpro";
   if (page === "performance") refreshPerformancePage();
-  if (page === "game") refreshGameData();
+  if (page === "game" && state.platform.id === "windows") refreshGameData();
 }
 
 /* ============================================================
@@ -521,7 +527,7 @@ function applySettingsSearch(query) {
   const q = (query || "").trim().toLowerCase();
   const active = state.settingsSection || "general";
   $$("#settingsContent .settings-pane").forEach((pane) => {
-    const rows = Array.from(pane.querySelectorAll(".setting-row, .muted, .mini-progress, .settings-actions, .update-note, .about-body"));
+    const rows = Array.from(pane.querySelectorAll(".setting-row, .muted, .mini-progress, .settings-actions, .update-note, .about-body, .platform-support-list"));
     if (!q) {
       pane.classList.toggle("hidden", pane.dataset.pane !== active);
       rows.forEach((r) => r.classList.remove("hidden"));
@@ -564,7 +570,9 @@ function syncSettingUI() {
   const s = state.settings;
   if (!s) return;
   $$(".switch[data-setting]").forEach((sw) => {
-    sw.setAttribute("aria-checked", String(!!s[sw.dataset.setting]));
+    const windowsOnly = ["autoMemoryBoost", "launchOnStartup"].includes(sw.dataset.setting);
+    sw.disabled = windowsOnly && state.platform.id !== "windows";
+    sw.setAttribute("aria-checked", String(!!s[sw.dataset.setting] && !sw.disabled));
   });
   $("#silentChip").classList.toggle("on", !!s.silentMode);
   $("#cleanupInterval").value = String(s.cleanupIntervalHours);
@@ -572,6 +580,7 @@ function syncSettingUI() {
 }
 
 async function toggleSetting(key) {
+  if ((key === "autoMemoryBoost" || key === "launchOnStartup") && state.platform.id !== "windows") return;
   state.settings[key] = !state.settings[key];
   syncSettingUI();
   await persistSettings();
@@ -649,37 +658,58 @@ function withTimeout(promise, ms) {
 }
 
 async function pollStats() {
-  // NOTE: deliberately NO document.hidden skip — some WebView2 states report
-  // the page as hidden while the user is looking right at it, which used to
-  // leave the dashboard stuck on "Checking your system…" forever.
+  if (state.statsPolling) return;
+  state.statsPolling = true;
   try {
-    state.snapshot = await withTimeout(invoke("get_system_info"), 6000);
+    const snapshot = await withTimeout(invoke("get_system_info"), 10000);
+    if (!snapshot || !Number.isFinite(snapshot.mem_total_bytes) || !Array.isArray(snapshot.disks)) {
+      throw new Error("The system monitor returned incomplete data.");
+    }
+    state.snapshot = snapshot;
+    state.statsUpdatedAt = Date.now();
     renderStats();
     if (state.page === "performance") {
-      $("#memPercent").textContent = `${Math.round(
-        (state.snapshot.mem_used_bytes / Math.max(1, state.snapshot.mem_total_bytes)) * 100
-      )}%`;
-      $("#memBar").style.width = `${(state.snapshot.mem_used_bytes / Math.max(1, state.snapshot.mem_total_bytes)) * 100}%`;
-      $("#memDetail").textContent = `${fmtGB(state.snapshot.mem_used_bytes)} used · ${fmtGB(
-        state.snapshot.mem_total_bytes - state.snapshot.mem_used_bytes
-      )} available`;
-      $("#cpuPercent").textContent = `${Math.round(state.snapshot.cpu_usage)}%`;
-      $("#cpuBar").style.width = `${state.snapshot.cpu_usage}%`;
-      $("#cpuDetail").textContent = state.snapshot.cpu_name;
-      $("#cpuCores").textContent = state.snapshot.cpu_cores;
-      $("#procCount").textContent = state.snapshot.process_count;
-      $("#uptimeVal").textContent = `${Math.floor(state.snapshot.uptime_secs / 3600)}h`;
+      renderPerformanceStats();
     }
-  } catch {
-    // Backend unreachable → fall back to preview data so the dashboard never
-    // sits on "Checking your system…".
-    try {
-      state.snapshot = await withTimeout(demoInvoke("get_system_info", {}), 3000);
-      renderStats();
-    } catch {
-      /* keep polling silently */
+    const clock = new Date(state.statsUpdatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    setStatsStatus(`${isTauri ? "Live system data" : "Preview data"} · Updated ${clock}`);
+  } catch (error) {
+    const detail = String(error?.message || error || "Unknown system monitor error").trim();
+    setStatsStatus(state.snapshot ? `Refresh failed. Showing the last successful reading. ${detail}` : `Could not load system information. ${detail}`, true);
+    if (!state.snapshot) {
+      $("#scoreHeadline").textContent = "System stats are unavailable";
+      $("#scoreSub").textContent = "Check that the app has permission to read system information, then try again.";
     }
+  } finally {
+    state.statsPolling = false;
+    clearTimeout(state.statsTimer);
+    state.statsTimer = setTimeout(pollStats, state.snapshot ? 12000 : 5000);
   }
+}
+
+function setStatsStatus(message, error = false) {
+  const status = $("#statsStatus");
+  if (status) {
+    status.textContent = message;
+    status.classList.toggle("error", error);
+  }
+  const retry = $("#retryStatsBtn");
+  if (retry) retry.classList.toggle("hidden", !error);
+}
+
+function renderPerformanceStats() {
+  const snap = state.snapshot;
+  if (!snap) return;
+  const memoryPct = Math.round((snap.mem_used_bytes / Math.max(1, snap.mem_total_bytes)) * 100);
+  $("#memPercent").textContent = `${memoryPct}%`;
+  $("#memBar").style.width = `${memoryPct}%`;
+  $("#memDetail").textContent = `${fmtGB(snap.mem_used_bytes)} used · ${fmtGB(Math.max(0, snap.mem_total_bytes - snap.mem_used_bytes))} available`;
+  $("#cpuPercent").textContent = `${Math.round(snap.cpu_usage)}%`;
+  $("#cpuBar").style.width = `${snap.cpu_usage}%`;
+  $("#cpuDetail").textContent = snap.cpu_name;
+  $("#cpuCores").textContent = snap.cpu_cores;
+  $("#procCount").textContent = snap.process_count;
+  $("#uptimeVal").textContent = `${Math.floor(snap.uptime_secs / 3600)}h`;
 }
 
 function pushActivity({ icon = "good", title, sub }) {
@@ -731,23 +761,31 @@ async function optimizeNow() {
   try {
     const ids = ["user_temp", "shader_cache", "thumbnails", "crash_dumps"];
     const res = await invoke("clean_junk", { ids });
-    label.textContent = "Boosting memory…";
-    await animateBar(bar, 70, 700);
-    const boost = await invoke("boost_memory");
+    let boost = null;
+    if (state.platform.id === "windows") {
+      label.textContent = "Boosting memory…";
+      await animateBar(bar, 70, 700);
+      boost = await invoke("boost_memory");
+    } else {
+      label.textContent = "Refreshing system details…";
+    }
     await animateBar(bar, 100, 500);
     state.history.cleans.unshift({ at: Date.now(), freed: res.freed_bytes });
     state.history.cleans = state.history.cleans.slice(0, 20);
-    state.history.boosts.unshift({ at: Date.now(), freed: boost.freed_bytes });
-    state.history.boosts = state.history.boosts.slice(0, 20);
+    if (boost) {
+      state.history.boosts.unshift({ at: Date.now(), freed: boost.freed_bytes });
+      state.history.boosts = state.history.boosts.slice(0, 20);
+    }
     saveJSON("opm-history", state.history);
     renderActivity();
-    toast(`Freed ${fmtBytes(res.freed_bytes + boost.freed_bytes)} total`, {
+    toast(boost ? `Freed ${fmtBytes(res.freed_bytes + boost.freed_bytes)} total` : `Cleanup freed ${fmtBytes(res.freed_bytes)}`, {
       kind: "good",
-      body: `Cleanup: ${fmtBytes(res.freed_bytes)} · Memory: ${fmtBytes(boost.freed_bytes)}`,
+      body: boost ? `Cleanup: ${fmtBytes(res.freed_bytes)} · Memory: ${fmtBytes(boost.freed_bytes)}` : "System cleanup completed.",
     });
     state.junk = null;
     $("#statJunk").textContent = "Run a scan";
     $("#statJunkSub").textContent = "from the Cleanup page";
+    pollStats();
   } catch (e) {
     toast("Optimization hit a snag", { body: String(e), kind: "err" });
   } finally {
@@ -913,6 +951,10 @@ async function refreshPerformancePage() {
   } catch {
     /* ignore */
   }
+  if (state.platform.id !== "windows") {
+    $("#startupList").innerHTML = `<li class="list-empty">Startup app controls are available on Windows.</li>`;
+    return;
+  }
   try {
     const items = await invoke("list_startup");
     renderStartup(items);
@@ -954,6 +996,7 @@ function renderStartup(items) {
 }
 
 async function boostMemory() {
+  if (state.platform.id !== "windows") return;
   const btn = $("#boostBtn");
   const wrap = $("#boostProgress");
   const bar = $("#boostBar");
@@ -985,6 +1028,7 @@ async function boostMemory() {
    ============================================================ */
 
 async function refreshGameData() {
+  if (state.platform.id !== "windows") return;
   try {
     const [games, catalog, states, topology] = await Promise.all([
       invoke("list_games"),
@@ -1431,12 +1475,12 @@ async function installUpdate() {
     await sleep(1400);
     label.textContent = "Installed — restarting Optimakerpro…";
     $("#checkUpdatesBtn").classList.remove("busy");
-    toast("Update installed", { kind: "good", body: "Optimakerpro v1.0.3 is now the current version." });
-    setUpdateStatus("You're on the latest version (v1.0.3).");
-    $("#versionPill").textContent = "v1.0.3";
+    toast("Update installed", { kind: "good", body: "Optimakerpro v1.0.6 is now the current version." });
+    setUpdateStatus("You're on the latest version (v1.0.6).");
+    $("#versionPill").textContent = "v1.0.6";
     const about = $("#aboutInfo");
     if (about) {
-      about.textContent = `Version 1.0.3 · Windows (x86_64)`;
+      about.textContent = `Version 1.0.6 · ${platformName(state.platform.id)} (${state.platform.arch})`;
     }
     setTimeout(() => {
       wrap.classList.add("hidden");
@@ -1524,6 +1568,12 @@ function wire() {
   // Dashboard
   $("#optimizeBtn").addEventListener("click", optimizeNow);
   $("#gameTileBtn").addEventListener("click", () => setPage("game"));
+  $("#retryStatsBtn").addEventListener("click", () => {
+    $("#retryStatsBtn").classList.add("hidden");
+    setStatsStatus("Reconnecting to the system monitor…");
+    clearTimeout(state.statsTimer);
+    pollStats();
+  });
 
   // Cleanup
   $("#scanBtn").addEventListener("click", scanJunk);
@@ -1636,22 +1686,95 @@ function updateGameBannerFromEvent(name) {
    Init
    ============================================================ */
 
-const FALLBACK_VERSION = "1.0.3";
+const FALLBACK_VERSION = "1.0.6";
+
+function platformName(id) {
+  return ({ windows: "Windows", macos: "macOS", linux: "Linux" })[id] || "Desktop";
+}
+
+function architectureName(arch) {
+  return ({ x86_64: "64-bit", aarch64: "ARM64", i686: "32-bit", x86: "32-bit" })[arch] || arch || "Architecture unknown";
+}
+
+function applyPlatformInfo(info = {}) {
+  const detected = String(info.os || "").toLowerCase();
+  const id = ({ win32: "windows", darwin: "macos" })[detected] || detected;
+  const label = platformName(id);
+  const arch = architectureName(info.arch);
+  state.platform = { id, label, arch };
+
+  const pill = $("#platformLabel");
+  if (pill) pill.textContent = `${label} · ${arch}`;
+  const summary = $("#platformSupportSummary");
+  if (summary) summary.textContent = `${label} (${arch}) is supported. Features that need Windows are marked and disabled on this system.`;
+  const support = $("#platformSupportList");
+  if (support) {
+    support.innerHTML = `
+      <li><span class="support-check">✓</span><span><strong>Available here</strong><small>Live system information, process list, safe cleanup, preferences, and updates</small></span></li>
+      <li class="${id === "windows" ? "" : "limited"}"><span class="support-check">${id === "windows" ? "✓" : "—"}</span><span><strong>Memory boost${id === "windows" ? "" : " · Windows only"}</strong><small>Trims reclaimable Windows working-set pages</small></span></li>
+      <li class="${id === "windows" ? "" : "limited"}"><span class="support-check">${id === "windows" ? "✓" : "—"}</span><span><strong>Game tuning${id === "windows" ? "" : " · Windows only"}</strong><small>Per-game CPU affinity and Windows system tweaks</small></span></li>
+      <li class="${id === "windows" ? "" : "limited"}"><span class="support-check">${id === "windows" ? "✓" : "—"}</span><span><strong>Startup apps${id === "windows" ? "" : " · Windows only"}</strong><small>View and manage Windows sign-in entries</small></span></li>`;
+  }
+
+  const windowsOnly = id !== "windows";
+  const gameTools = $("#gameTools");
+  const gameNotice = $("#gameUnsupported");
+  if (gameTools) gameTools.classList.toggle("hidden", windowsOnly);
+  if (gameNotice) {
+    gameNotice.classList.toggle("hidden", !windowsOnly);
+    gameNotice.textContent = windowsOnly
+      ? `Game Mode and per-game system tuning are Windows features. On ${label}, you can still use live monitoring, cleanup, and the other cross-platform tools.`
+      : "Game detection and Windows tuning are available on this system.";
+  }
+
+  const boostButton = $("#boostBtn");
+  if (boostButton) boostButton.disabled = windowsOnly;
+  const memorySummary = $("#memoryBoostSummary");
+  if (memorySummary) memorySummary.textContent = windowsOnly
+    ? "Windows only · Memory trimming is not available on this platform."
+    : "Releases standby memory automatically when usage spikes";
+  const memorySettingsRow = $("#settingsContent [data-setting='autoMemoryBoost']")?.closest(".setting-row");
+  if (memorySettingsRow) {
+    memorySettingsRow.classList.toggle("unavailable", windowsOnly);
+    const detail = memorySettingsRow.querySelector(".setting-text span");
+    if (detail && windowsOnly) detail.textContent = "Windows only · This system cannot trim Windows working sets.";
+    else if (detail) detail.textContent = "Trims working sets when memory usage exceeds 85%";
+  }
+  const memoryTile = $(".feature-tile [data-setting='autoMemoryBoost']");
+  if (memoryTile) memoryTile.closest(".feature-tile")?.classList.toggle("unavailable", windowsOnly);
+  const startupSummary = $("#startupSettingSummary");
+  if (startupSummary) startupSummary.textContent = windowsOnly
+    ? `Windows only · This build does not change startup settings on ${label}.`
+    : "Start Optimakerpro automatically when you sign in";
+  const startupSettingsRow = $("#settingsContent [data-setting='launchOnStartup']")?.closest(".setting-row");
+  if (startupSettingsRow) startupSettingsRow.classList.toggle("unavailable", windowsOnly);
+  const memoryButton = $("#boostBtn");
+  if (memoryButton) memoryButton.title = windowsOnly ? "Memory boost is available on Windows only" : "Trim reclaimable Windows working-set pages";
+  const gameTileButton = $("#gameTileBtn");
+  if (gameTileButton) gameTileButton.textContent = windowsOnly ? "Windows only" : "Open";
+  if (windowsOnly) $("#startupList").innerHTML = `<li class="list-empty">Startup app controls are available on Windows.</li>`;
+  if (state.settings) syncSettingUI();
+  if (!windowsOnly && state.page === "game") refreshGameData();
+}
 
 function applyVersionLabel(version) {
   const pill = $("#versionPill");
   if (pill) pill.textContent = `v${version}`;
   const about = $("#aboutInfo");
-  if (about) about.textContent = `Version ${version} · Windows (x86_64 & x86)`;
+  if (about) about.textContent = `Version ${version} · ${state.platform.id ? `${platformName(state.platform.id)} (${state.platform.arch})` : "Detecting platform…"}`;
   const foot = $("#settingsFootVersion");
   if (foot) foot.textContent = `v${version}`;
+  const boot = $("#bootVersion");
+  if (boot) boot.textContent = `Optimakerpro v${version}`;
   setUpdateStatus(`Current version: v${version}`);
 }
 
 async function init() {
-  // Version label goes up FIRST and synchronously — the footer can never sit
-  // on "v—" while IPC answers are pending.
+  // Paint the build immediately. System metrics stay empty until the backend
+  // returns real values; fabricated sample readings can be mistaken for live data.
   applyVersionLabel(FALLBACK_VERSION);
+  setStatsStatus("Connecting to the system monitor…");
+  if (state.platform.id) applyPlatformInfo({ os: state.platform.id, arch: "" });
 
   if (!isTauri) {
     const badge = $("#demoBadge");
@@ -1677,28 +1800,16 @@ async function init() {
   renderActivity();
   renderHistory();
   pollStats();
-  setInterval(pollStats, 2500);
-
-  // Belt-and-suspenders: if stats haven't landed within 1.5s (hung IPC, odd
-  // webview state), fill the dashboard from preview data right away — real
-  // data overwrites it on the next successful poll.
-  setTimeout(async () => {
-    if (!state.snapshot) {
-      try {
-        state.snapshot = await withTimeout(demoInvoke("get_system_info", {}), 2500);
-        renderStats();
-      } catch {
-        /* next interval retries */
-      }
-    }
-  }, 1500);
 
   // Settings load in the background; when they arrive the toggles sync.
   loadSettings().catch((e) => console.error("settings failed", e));
 
   try {
     const info = await invoke("get_app_info");
-    if (info && info.version) applyVersionLabel(info.version);
+    if (info) {
+      applyPlatformInfo(info);
+      applyVersionLabel(info.version || FALLBACK_VERSION, info);
+    }
   } catch {
     /* keep the fallback version */
   }

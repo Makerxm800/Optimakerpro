@@ -1712,3 +1712,200 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after {
   .game-hero { flex-direction: column; }
   .game-hero-right { align-items: flex-start; min-width: 0; }
 }
+
+/* Build-version chip inside the dashboard hero card */
+.boot-version {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  margin-top: 4px;
+}
+
+/* Sub-heading inside a settings pane (e.g. About → Updates) */
+.settings-pane .about-sub {
+  margin: 18px 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+/* Clearer platform-first dashboard refresh */
+:root {
+  --bg: #0d1118;
+  --bg-soft: #121923;
+  --card: #151e29;
+  --card-2: #192431;
+  --line: #273544;
+  --line-strong: #3b5362;
+  --text: #edf5f6;
+  --muted: #a7b8c0;
+  --faint: #7e929d;
+  --brand: #42c7b6;
+  --brand-2: #79e0cc;
+  --brand-soft: rgba(66, 199, 182, 0.12);
+  --radius: 18px;
+}
+
+body {
+  background:
+    radial-gradient(900px 500px at 5% -15%, rgba(66, 199, 182, 0.10), transparent 62%),
+    radial-gradient(680px 420px at 105% 5%, rgba(75, 137, 180, 0.08), transparent 58%),
+    var(--bg);
+}
+
+.sidebar { background: rgba(18, 25, 35, 0.96); }
+.brand img { box-shadow: 0 5px 18px rgba(66, 199, 182, 0.20); }
+.nav-item:hover { background: #1b2732; }
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(66, 199, 182, 0.16), rgba(66, 199, 182, 0.04));
+}
+.nav-item::before { background: linear-gradient(180deg, var(--brand), var(--brand-2)); }
+.nav-item.active svg, .stat-icon, .feature-icon, .section-ico { color: var(--brand-2); }
+.topbar { background: rgba(13, 17, 24, 0.82); }
+.page-title { font-size: 16px; letter-spacing: -0.25px; }
+
+.platform-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(25, 36, 49, 0.78);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.1px;
+}
+.platform-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-2);
+  box-shadow: 0 0 0 3px rgba(66, 199, 182, 0.12);
+}
+
+.card {
+  background: linear-gradient(150deg, rgba(25, 36, 49, 0.98), rgba(20, 29, 40, 0.98));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12);
+}
+.card:hover { box-shadow: 0 14px 34px rgba(0, 0, 0, 0.22); }
+.score-card {
+  align-items: center;
+  min-height: 230px;
+  padding: 24px;
+  border-color: rgba(66, 199, 182, 0.24);
+  background: linear-gradient(145deg, #1b2934, #151e29 72%);
+}
+.ring-track { stroke: #263743; }
+.ring-arc { filter: drop-shadow(0 0 8px rgba(66, 199, 182, 0.35)); }
+.score-side { display: flex; flex-direction: column; align-items: flex-start; }
+.eyebrow {
+  color: var(--brand-2);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  margin-bottom: 7px;
+}
+.score-side h2 { font-size: 20px; line-height: 1.2; }
+.score-side p { line-height: 1.55; margin-bottom: 10px; }
+.stats-status {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+  margin: 0 0 11px;
+  overflow-wrap: anywhere;
+}
+.stats-status.error { color: #ffc083; }
+#retryStatsBtn { margin: 0 0 10px; }
+.stat-card { min-height: 92px; padding: 15px 16px; }
+.stat-icon, .feature-icon, .section-ico {
+  background: rgba(66, 199, 182, 0.10);
+  border-color: rgba(66, 199, 182, 0.20);
+}
+.feature-tile { min-height: 86px; padding: 16px 18px; }
+.feature-tile.unavailable, .setting-row.unavailable { opacity: 0.64; }
+.feature-tile.unavailable:hover { transform: none; }
+.section-title { color: #b8c8cf; letter-spacing: 0.8px; }
+.btn-primary {
+  background: linear-gradient(135deg, #22aa9c, #55cbbb);
+  color: #071a18;
+  box-shadow: 0 5px 18px rgba(34, 170, 156, 0.22);
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #2cb9aa, #70ddca);
+  box-shadow: 0 8px 22px rgba(34, 170, 156, 0.3);
+}
+.switch[aria-checked="true"] {
+  background: linear-gradient(135deg, #22aa9c, #55cbbb);
+  box-shadow: 0 0 12px rgba(66, 199, 182, 0.24);
+}
+.switch:hover .knob { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 0 0 5px rgba(66, 199, 182, 0.12); }
+.btn:focus-visible, .nav-item:focus-visible, .switch:focus-visible, .chip:focus-visible, .select:focus-visible {
+  outline-color: var(--brand-2);
+}
+.platform-notice {
+  margin: 0 0 20px;
+  padding: 18px 20px;
+  border: 1px solid rgba(242, 183, 103, 0.32);
+  border-radius: var(--radius);
+  background: rgba(115, 78, 29, 0.15);
+  color: #f1d2a4;
+  line-height: 1.55;
+}
+.platform-support-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.platform-support-list li { display: flex; gap: 11px; align-items: flex-start; }
+.support-check {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand-2);
+  font-size: 12px;
+  font-weight: 800;
+}
+.platform-support-list .limited .support-check { color: var(--faint); background: rgba(126, 146, 157, 0.12); }
+.platform-support-list strong, .platform-support-list small { display: block; }
+.platform-support-list strong { font-size: 12.5px; }
+.platform-support-list small { margin-top: 2px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.settings-pane .about-sub { color: var(--brand-2); }
+.toast { background: #1a2732; }
+
+@media (max-width: 1100px) {
+  .content { padding: 22px 24px 36px; }
+  .score-card { gap: 18px; padding: 20px; }
+  .ring-wrap { width: 148px; height: 148px; }
+}
+@media (max-width: 1060px) {
+  .dashboard-grid { grid-template-columns: 1fr; }
+  .score-card { min-height: 210px; }
+}
+@media (max-width: 720px) {
+  .app { grid-template-columns: 72px minmax(0, 1fr); }
+  .sidebar { padding: 14px 8px; }
+  .brand { justify-content: center; padding: 5px 0 20px; }
+  .brand img { width: 38px; height: 38px; }
+  .brand-text, .nav-item span, .sidebar-footer .version-pill { display: none; }
+  .nav-item { justify-content: center; padding: 12px 8px; }
+  .nav-item svg { width: 20px; height: 20px; }
+  .sidebar-footer { padding: 0; align-items: center; }
+  .content { padding: 18px 16px 30px; }
+  .topbar { padding: 0 16px; }
+  .platform-pill { padding: 6px 8px; font-size: 10px; }
+  .score-card { gap: 14px; padding: 16px; }
+  .ring-wrap { width: 112px; height: 112px; }
+  .ring-center > span:first-child { font-size: 32px; }
+  .score-side h2 { font-size: 17px; }
+  .stats-grid, .features-grid { grid-template-columns: 1fr; }
+}

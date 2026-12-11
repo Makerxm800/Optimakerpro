@@ -37,7 +37,11 @@ pub struct SystemSnapshot {
 }
 
 fn snapshot(sys: &mut System) -> SystemSnapshot {
-    sys.refresh_all();
+    // Refresh only the data this dashboard needs. A full refresh also rebuilds
+    // unrelated process details on every poll and can make startup feel stuck.
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
     let disks: Vec<DiskInfo> = Disks::new_with_refreshed_list()
         .list()
         .iter()
@@ -92,7 +96,7 @@ pub fn top_processes(
         .system
         .lock()
         .map_err(|_| "System state unavailable".to_string())?;
-    sys.refresh_all();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
     let limit = limit.unwrap_or(8).min(20);
     let mut list: Vec<ProcInfo> = sys
         .processes()

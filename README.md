@@ -11,8 +11,9 @@ Small installer, tiny memory footprint, no background bloat.
   browser caches, shader caches, thumbnail caches and crash dumps, then removes
   what you select. Only files older than an hour are touched; locked files are
   skipped automatically.
-- **Memory boost** — trims the working sets of memory-hungry processes to push
-  reclaimable pages back to the system (measured, not magic).
+- **Memory boost (Windows only)** — trims the working sets of memory-hungry
+  processes to push reclaimable pages back to the system. This control is
+  disabled on macOS and Linux because this implementation uses Windows APIs.
 - **Game Mode** — detects installed games (Steam, Epic, Riot or any .exe you
   add), applies per-game tweaks the moment a game launches, and offers real
   Windows optimizations organized by category:
@@ -41,12 +42,17 @@ Everything runs locally. No accounts, no telemetry, no paid unlocks.
 
 ## Platforms
 
-| Platform | Status |
-|----------|--------|
-| Windows 10/11 x64  | ✅ NSIS installer |
-| Windows 10/11 x86 (32-bit) | ✅ NSIS installer |
-| macOS (Apple Silicon) | ✅ DMG |
-| Linux (deb, AppImage) | ✅ Built, Windows is the focus |
+| Platform | Available build |
+|----------|-----------------|
+| Windows 10/11 x64 | NSIS installer |
+| Windows 10/11 x86 (32-bit) | NSIS installer |
+| macOS (Apple Silicon) | DMG |
+| Linux x64 | deb and AppImage |
+
+Live system information, process lists, safe cleanup, preferences, and app
+updates are cross-platform. Game detection/tuning, memory working-set trimming,
+Windows startup-app management, and Windows registry/power-plan tweaks are
+Windows-only. Unsupported controls are labeled and disabled on macOS and Linux.
 
 ## Build from source
 
@@ -70,7 +76,7 @@ The backend lives in [`src-tauri/src/`](src-tauri/src).
 ## Releases & auto-updates
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) on tag
-pushes (`v1.0.3`, ...) or manual dispatch. One release contains:
+pushes (`optimakerpro-v1.0.6`, ...) or manual dispatch. One release contains:
 
 - `Optimakerpro_<version>_x64-setup.exe` (64-bit)
 - `Optimakerpro_<version>_x86-setup.exe` (32-bit)
