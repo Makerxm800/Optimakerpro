@@ -56,6 +56,9 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     }
 }
 
+/// Downloads, installs, then actually restarts the app. The command only
+/// resolves after the install finished (on Windows the installer may close
+/// the app itself first) — it never claims success early.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
@@ -65,34 +68,36 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or("No update available")?;
 
-    tauri::async_runtime::spawn(async move {
-        let mut downloaded: u64 = 0;
-        let progress_app = app.clone();
-        let result = update
-            .download_and_install(
-                |chunk, content_length| {
-                    downloaded += chunk as u64;
-                    let total = content_length.unwrap_or(0);
-                    let _ = progress_app.emit(
-                        "update-progress",
-                        serde_json::json!({ "downloaded": downloaded, "total": total }),
-                    );
-                },
-                || {},
-            )
-            .await;
-        match result {
-            Ok(()) => {
-                let _ = app.emit("update-installed", serde_json::json!({}));
-            }
-            Err(e) => {
-                let _ = app.emit(
-                    "update-failed",
-                    serde_json::json!({ "message": e.to_string() }),
+    let mut downloaded: u64 = 0;
+    let progress_app = app.clone();
+    update
+        .download_and_install(
+            |chunk, content_length| {
+                downloaded += chunk as u64;
+                let total = content_length.unwrap_or(0);
+                let _ = progress_app.emit(
+                    "update-progress",
+                    serde_json::json!({ "downloaded": downloaded, "total": total }),
                 );
-            }
-        }
-    });
+            },
+            || {
+                let _ = progress_app.emit("update-installing", serde_json::json!({}));
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
 
+    let _ = app.emit("update-installed", serde_json::json!({}));
+    // Give the UI a beat to show "restarting", then really restart.
+    let restart_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio_sleep(std::time::Duration::from_millis(900)).await;
+        restart_app.restart();
+    });
     Ok(())
+}
+
+async fn tokio_sleep(d: std::time::Duration) {
+    // Avoid a tokio dependency just for sleeping: park on a blocking thread.
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
 }

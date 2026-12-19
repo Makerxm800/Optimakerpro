@@ -1,4 +1,6 @@
 use serde::Serialize;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 use sysinfo::{Disks, System};
 use tauri::State;
 
@@ -36,11 +38,18 @@ pub struct SystemSnapshot {
     pub disks: Vec<DiskInfo>,
 }
 
-fn snapshot(sys: &mut System) -> SystemSnapshot {
-    // Keep dashboard refreshes limited to system metrics. Process enumeration
-    // is expensive and belongs only in the on-demand process view.
-    sys.refresh_cpu_usage();
-    sys.refresh_memory();
+const DISK_CACHE_TTL: Duration = Duration::from_secs(60);
+const PROC_COUNT_TTL: Duration = Duration::from_secs(60);
+
+fn cached_disks(state: &SysState) -> Vec<DiskInfo> {
+    if let Ok(cache) = state.inner.disks.lock() {
+        if let Some((at, disks)) = cache.as_ref() {
+            if at.elapsed() < DISK_CACHE_TTL {
+                return disks.clone();
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
     let disks: Vec<DiskInfo> = Disks::new_with_refreshed_list()
         .list()
         .iter()
@@ -50,7 +59,59 @@ fn snapshot(sys: &mut System) -> SystemSnapshot {
             free_bytes: d.available_space(),
         })
         .filter(|d| d.total_bytes > 0)
+        // The same volume can appear under several mounts; list it once.
+        .filter(|d| seen.insert((d.mount.clone(), d.total_bytes)))
         .collect();
+    if let Ok(mut cache) = state.inner.disks.lock() {
+        *cache = Some((Instant::now(), disks.clone()));
+    }
+    disks
+}
+
+fn snapshot(state: &SysState) -> SystemSnapshot {
+    let disks = cached_disks(state);
+    let mut sys = state
+        .inner
+        .system
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // sysinfo's first CPU reading is meaningless (it needs two spaced
+    // samples). Prime it once, on this background thread, so the first
+    // dashboard number is real instead of 0% or a spike.
+    if !state.inner.cpu_primed.swap(true, Ordering::Relaxed) {
+        sys.refresh_cpu_usage();
+        std::thread::sleep(Duration::from_millis(220));
+    }
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+
+    // Process enumeration is the expensive part of a refresh, so the
+    // dashboard reuses a count for up to a minute instead of rescanning
+    // every process on every poll. The first snapshot always counts for
+    // real, so the number is never stuck at 0.
+    let process_count = {
+        let cached = state
+            .inner
+            .proc_count
+            .lock()
+            .ok()
+            .and_then(|c| *c)
+            .filter(|(at, _)| at.elapsed() < PROC_COUNT_TTL)
+            .map(|(_, n)| n);
+        match cached {
+            Some(n) => n,
+            None => {
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
+                let n = sys.processes().len();
+                if let Ok(mut cache) = state.inner.proc_count.lock() {
+                    *cache = Some((Instant::now(), n));
+                }
+                n
+            }
+        }
+    };
+
     SystemSnapshot {
         os_name: System::name().unwrap_or_else(|| "Unknown OS".to_string()),
         os_version: System::os_version().unwrap_or_default(),
@@ -65,19 +126,21 @@ fn snapshot(sys: &mut System) -> SystemSnapshot {
         cpu_usage: sys.global_cpu_usage(),
         mem_total_bytes: sys.total_memory(),
         mem_used_bytes: sys.used_memory(),
-        process_count: sys.processes().len(),
+        process_count,
         uptime_secs: System::uptime(),
         disks,
     }
 }
 
+/// Async + spawn_blocking: a stats refresh must never freeze the window.
 #[tauri::command]
-pub fn get_system_info(state: State<'_, SysState>) -> Result<SystemSnapshot, String> {
-    let mut sys = state
-        .system
-        .lock()
-        .map_err(|_| "System state unavailable".to_string())?;
-    Ok(snapshot(&mut sys))
+pub async fn get_system_info(state: State<'_, SysState>) -> Result<SystemSnapshot, String> {
+    let state = SysState {
+        inner: state.inner.clone(),
+    };
+    tauri::async_runtime::spawn_blocking(move || snapshot(&state))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Serialize, Clone)]
@@ -87,25 +150,30 @@ pub struct ProcInfo {
 }
 
 #[tauri::command]
-pub fn top_processes(
+pub async fn top_processes(
     state: State<'_, SysState>,
     limit: Option<usize>,
 ) -> Result<Vec<ProcInfo>, String> {
-    let mut sys = state
-        .system
-        .lock()
-        .map_err(|_| "System state unavailable".to_string())?;
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
-    let limit = limit.unwrap_or(8).min(20);
-    let mut list: Vec<ProcInfo> = sys
-        .processes()
-        .values()
-        .map(|p| ProcInfo {
-            name: p.name().to_string_lossy().to_string(),
-            memory_bytes: p.memory(),
-        })
-        .collect();
-    list.sort_by(|a, b| b.memory_bytes.cmp(&a.memory_bytes));
-    list.truncate(limit);
-    Ok(list)
+    let inner = state.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sys = inner.system.lock().unwrap_or_else(|e| e.into_inner());
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
+        if let Ok(mut cache) = inner.proc_count.lock() {
+            *cache = Some((Instant::now(), sys.processes().len()));
+        }
+        let limit = limit.unwrap_or(8).min(20);
+        let mut list: Vec<ProcInfo> = sys
+            .processes()
+            .values()
+            .map(|p| ProcInfo {
+                name: p.name().to_string_lossy().to_string(),
+                memory_bytes: p.memory(),
+            })
+            .collect();
+        list.sort_by_key(|a| std::cmp::Reverse(a.memory_bytes));
+        list.truncate(limit);
+        list
+    })
+    .await
+    .map_err(|e| e.to_string())
 }

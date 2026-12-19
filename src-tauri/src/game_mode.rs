@@ -17,12 +17,19 @@ use winreg::RegKey;
 // Persistence (games + per-game tweaks)
 // ============================================================
 
+/// Serialized snake_case — the exact keys ui/main.js reads
+/// (disable_cpu0, exe_path, ...). Aliases keep games.json files written
+/// by older camelCase builds loading correctly.
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(default)]
 pub struct GameTweaks {
+    #[serde(alias = "disableCpu0")]
     pub disable_cpu0: bool,
+    #[serde(alias = "disableEcores")]
     pub disable_ecores: bool,
+    #[serde(alias = "disableSmt")]
     pub disable_smt: bool,
+    #[serde(alias = "fsoOff")]
     pub fso_off: bool,
 }
 
@@ -33,11 +40,13 @@ impl GameTweaks {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(default)]
 pub struct GameEntry {
     pub id: String,
     pub name: String,
+    #[serde(alias = "exePath")]
     pub exe_path: String,
+    #[serde(alias = "exeName")]
     pub exe_name: String,
     pub source: String,
     pub tweaks: GameTweaks,
@@ -60,14 +69,14 @@ impl Default for GameEntry {
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(default)]
 struct GamesFile {
     manual: Vec<GameEntry>,
     hidden: Vec<String>,
     tweaks: std::collections::HashMap<String, GameTweaks>,
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| {
             dirs::home_dir()
@@ -89,9 +98,35 @@ fn load_games_file() -> GamesFile {
 }
 
 fn save_games_file(file: &GamesFile) -> Result<(), String> {
-    std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
-    std::fs::write(games_file_path(), json).map_err(|e| e.to_string())
+    crate::settings::write_atomic(&games_file_path(), &json)
+}
+
+/// True when any per-game affinity tweak is configured. Cheap file read —
+/// the guard thread uses this to decide whether watching is needed at all.
+pub fn has_affinity_tweaks() -> bool {
+    load_games_file()
+        .tweaks
+        .values()
+        .any(|t| t.any_affinity())
+}
+
+/// Lowercase exe names of known games, for memory-boost protection.
+/// Uses the cache / saved manual games only — never triggers detection.
+pub fn known_game_exe_names() -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    if let Ok(cache) = GAMES_CACHE.lock() {
+        if let Some((_, games)) = cache.as_ref() {
+            for g in games {
+                names.insert(g.exe_name.to_lowercase());
+            }
+            return names;
+        }
+    }
+    for g in load_games_file().manual {
+        names.insert(g.exe_name.to_lowercase());
+    }
+    names
 }
 
 // ============================================================
@@ -379,6 +414,8 @@ fn steam_libraries() -> Vec<PathBuf> {
     };
     let steam = PathBuf::from(&steam_path);
     libs.push(steam.clone());
+    let mut seen_libs = std::collections::HashSet::new();
+    seen_libs.insert(steam.to_string_lossy().to_lowercase());
     let vdf = steam.join("steamapps").join("libraryfolders.vdf");
     if let Ok(text) = std::fs::read_to_string(&vdf) {
         for line in text.lines() {
@@ -389,7 +426,7 @@ fn steam_libraries() -> Vec<PathBuf> {
                     .trim()
                     .trim_matches('"')
                     .replace("\\\\", "\\");
-                if !raw.is_empty() {
+                if !raw.is_empty() && seen_libs.insert(raw.to_lowercase()) {
                     libs.push(PathBuf::from(raw));
                 }
             }
@@ -442,13 +479,26 @@ fn detect_steam() -> Vec<GameEntry> {
     games
 }
 
+fn normalize_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
+
 fn find_main_exe(dir: &PathBuf) -> Option<PathBuf> {
+    // Score: an exe named like the install folder is almost certainly the
+    // game; otherwise the largest exe wins.
+    let folder = dir
+        .file_name()
+        .map(|f| normalize_name(&f.to_string_lossy()))
+        .unwrap_or_default();
     let mut best: Option<(u64, PathBuf)> = None;
-    scan_dir(dir, 0, &mut best);
+    scan_dir(dir, 0, &folder, &mut best);
     best.map(|(_, p)| p)
 }
 
-fn scan_dir(dir: &PathBuf, depth: usize, best: &mut Option<(u64, PathBuf)>) {
+fn scan_dir(dir: &PathBuf, depth: usize, folder: &str, best: &mut Option<(u64, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -456,15 +506,15 @@ fn scan_dir(dir: &PathBuf, depth: usize, best: &mut Option<(u64, PathBuf)>) {
         let path = entry.path();
         if path.is_dir() {
             if depth < 2 {
-                scan_dir(&path, depth + 1, best);
+                scan_dir(&path, depth + 1, folder, best);
             }
         } else {
-            consider_exe(&path, best);
+            consider_exe(&path, folder, best);
         }
     }
 }
 
-fn consider_exe(path: &PathBuf, best: &mut Option<(u64, PathBuf)>) {
+fn consider_exe(path: &PathBuf, folder: &str, best: &mut Option<(u64, PathBuf)>) {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase());
     if ext.as_deref() != Some("exe") {
         return;
@@ -473,17 +523,31 @@ fn consider_exe(path: &PathBuf, best: &mut Option<(u64, PathBuf)>) {
         .file_name()
         .map(|f| f.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    const SKIP: [&str; 10] = [
-        "uninstall", "crash", "redist", "dxsetup", "vcredist", "unity", "setup", "update",
-        "eula", "crs",
+    // Helper/installer executables only. Broad substrings like "unity" or
+    // "update" used to skip real games (Unity titles, "Update" in a name).
+    const SKIP: [&str; 11] = [
+        "uninstall", "crashhandler", "crashpad", "unitycrash", "redist", "dxsetup",
+        "vcredist", "setup", "eula", "updater", "launcher_helper",
     ];
     if SKIP.iter().any(|s| name.contains(s)) {
         return;
     }
     if let Ok(meta) = std::fs::metadata(path) {
-        let size = meta.len();
-        if best.as_ref().map(|(s, _)| size > *s).unwrap_or(true) {
-            *best = Some((size, path.clone()));
+        let stem = path
+            .file_stem()
+            .map(|f| normalize_name(&f.to_string_lossy()))
+            .unwrap_or_default();
+        let name_bonus = if !folder.is_empty()
+            && (stem == folder || stem.starts_with(folder) || folder.starts_with(&stem))
+            && stem.len() >= 3
+        {
+            1u64 << 62
+        } else {
+            0
+        };
+        let score = name_bonus.saturating_add(meta.len());
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            *best = Some((score, path.clone()));
         }
     }
 }
@@ -596,11 +660,15 @@ pub fn get_core_topology() -> CoreTopology {
     core_topology()
 }
 
-#[tauri::command]
-pub fn list_games() -> Result<Vec<GameEntry>, String> {
-    let file = load_games_file();
-    let running = running_exe_names();
+/// Detected+manual games, cached. Detection walks registries, manifests
+/// and install folders — far too heavy to repeat on every UI refresh or
+/// every tweak save. Running flags are recomputed per call.
+static GAMES_CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<GameEntry>)>> =
+    std::sync::Mutex::new(None);
+const GAMES_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
+fn detect_all_games() -> Vec<GameEntry> {
+    let file = load_games_file();
     #[cfg(windows)]
     let mut detected: Vec<GameEntry> = {
         let mut g = detect_steam();
@@ -627,15 +695,57 @@ pub fn list_games() -> Result<Vec<GameEntry>, String> {
         seen.insert(m.id.clone());
         out.push(merge_saved_tweaks(m, &file));
     }
-    for g in &mut out {
-        g.running = is_running(g, &running);
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+pub fn list_games_cached(force_refresh: bool) -> Vec<GameEntry> {
+    if !force_refresh {
+        if let Ok(cache) = GAMES_CACHE.lock() {
+            if let Some((at, games)) = cache.as_ref() {
+                if at.elapsed() < GAMES_CACHE_TTL {
+                    return games.clone();
+                }
+            }
+        }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(out)
+    let games = detect_all_games();
+    if let Ok(mut cache) = GAMES_CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), games.clone()));
+    }
+    games
+}
+
+fn invalidate_games_cache() {
+    if let Ok(mut cache) = GAMES_CACHE.lock() {
+        *cache = None;
+    }
 }
 
 #[tauri::command]
-pub fn add_game_from_path(path: String) -> Result<GameEntry, String> {
+pub async fn list_games(force_refresh: Option<bool>) -> Result<Vec<GameEntry>, String> {
+    // Opening Game Mode is the user asking for detection — arm the watcher.
+    crate::runtime::arm_game_watch();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut games = list_games_cached(force_refresh.unwrap_or(false));
+        let running = running_exe_names();
+        for g in &mut games {
+            g.running = is_running(g, &running);
+        }
+        games
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn add_game_from_path(path: String) -> Result<GameEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || add_game_from_path_impl(path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn add_game_from_path_impl(path: String) -> Result<GameEntry, String> {
     let exe = PathBuf::from(&path);
     if !exe.is_file() {
         return Err("That file doesn't exist".to_string());
@@ -651,29 +761,39 @@ pub fn add_game_from_path(path: String) -> Result<GameEntry, String> {
         "Manual",
     );
     let mut file = load_games_file();
+    // Re-adding a previously removed game must work: clear its hidden id.
+    file.hidden.retain(|id| id != &entry.id);
     if !file.manual.iter().any(|g| g.id == entry.id) {
         file.manual.push(entry.clone());
-        save_games_file(&file)?;
     }
+    save_games_file(&file)?;
+    invalidate_games_cache();
     Ok(merge_saved_tweaks(entry, &file))
 }
 
 #[tauri::command]
-pub fn remove_game(id: String) -> Result<(), String> {
-    let mut file = load_games_file();
-    file.manual.retain(|g| g.id != id);
-    if !file.hidden.contains(&id) {
-        file.hidden.push(id.clone());
-    }
-    file.tweaks.remove(&id);
-    save_games_file(&file)
+pub async fn remove_game(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut file = load_games_file();
+        file.manual.retain(|g| g.id != id);
+        if !file.hidden.contains(&id) {
+            file.hidden.push(id.clone());
+        }
+        file.tweaks.remove(&id);
+        save_games_file(&file)?;
+        invalidate_games_cache();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(windows)]
 fn set_fso(entry: &GameEntry, enable: bool) -> Result<(), String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu
-        .open_subkey_with_flags(
+    // The Layers key does not exist until something creates it.
+    let (key, _) = hkcu
+        .create_subkey_with_flags(
             r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers",
             KEY_SET_VALUE | KEY_READ,
         )
@@ -735,23 +855,6 @@ fn apply_single(_entry: &GameEntry, _tweak: &str, _tweaks: &GameTweaks, _enabled
     Err("Game tweaks are Windows-only".to_string())
 }
 
-/// Puts the game back on every core (used when the last affinity tweak is
-/// disabled while the game is running).
-#[cfg(windows)]
-pub fn restore_affinity(entry: &GameEntry) -> Result<(), String> {
-    let pid = find_pid_by_exe(&entry.exe_name).ok_or("Game isn't running right now")?;
-    let sys = topology::system_mask();
-    if sys == 0 {
-        return Err("Could not read CPU topology".to_string());
-    }
-    topology::set_affinity(pid, sys)
-}
-
-#[cfg(not(windows))]
-pub fn restore_affinity(_entry: &GameEntry) -> Result<(), String> {
-    Err("Game tweaks are Windows-only".to_string())
-}
-
 #[cfg(windows)]
 pub fn apply_affinity_for_entry(entry: &GameEntry, tweaks: &GameTweaks) -> Result<(), String> {
     if !tweaks.any_affinity() {
@@ -787,28 +890,26 @@ pub fn find_pid_by_exe(exe_name: &str) -> Option<u32> {
 }
 
 fn find_game_entry(game_id: &str) -> Option<GameEntry> {
-    let file = load_games_file();
-    #[cfg(windows)]
-    {
-        let mut all = {
-            let mut g = detect_steam();
-            g.extend(detect_epic());
-            g.extend(detect_riot());
-            g
-        };
-        all.extend(file.manual.clone());
-        all.into_iter().find(|g| g.id == game_id)
-    }
-    #[cfg(not(windows))]
-    {
-        file.manual.into_iter().find(|g| g.id == game_id)
-    }
+    // Cached list — saving a tweak must not re-run full game detection.
+    list_games_cached(false)
+        .into_iter()
+        .find(|g| g.id == game_id)
 }
 
 #[tauri::command]
-pub fn set_game_tweak(game_id: String, tweak: String, enabled: bool) -> Result<GameTweaks, String> {
+pub async fn set_game_tweak(
+    game_id: String,
+    tweak: String,
+    enabled: bool,
+) -> Result<GameTweaks, String> {
+    tauri::async_runtime::spawn_blocking(move || set_game_tweak_impl(game_id, tweak, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_game_tweak_impl(game_id: String, tweak: String, enabled: bool) -> Result<GameTweaks, String> {
     let mut file = load_games_file();
-    let tweaks = file.tweaks.entry(game_id.clone()).or_default();
+    let mut tweaks = file.tweaks.get(&game_id).cloned().unwrap_or_default();
     match tweak.as_str() {
         "disable_cpu0" => tweaks.disable_cpu0 = enabled,
         "disable_ecores" => tweaks.disable_ecores = enabled,
@@ -816,18 +917,29 @@ pub fn set_game_tweak(game_id: String, tweak: String, enabled: bool) -> Result<G
         "fso_off" => tweaks.fso_off = enabled,
         other => return Err(format!("Unknown tweak: {}", other)),
     }
-    let saved = tweaks.clone();
-    save_games_file(&file)?;
-
+    // Apply first, save second: a failed apply must not persist a state
+    // the system never accepted.
     if let Some(entry) = find_game_entry(&game_id) {
-        apply_single(&entry, &tweak, &saved, enabled)?;
+        apply_single(&entry, &tweak, &tweaks, enabled)?;
     }
-    Ok(saved)
+    file.tweaks.insert(game_id, tweaks.clone());
+    save_games_file(&file)?;
+    invalidate_games_cache();
+    if tweaks.any_affinity() {
+        crate::runtime::arm_game_watch();
+    }
+    Ok(tweaks)
 }
 
 /// Apply affinity to a running game right now (Boost button).
 #[tauri::command]
-pub fn boost_game(game_id: String) -> Result<String, String> {
+pub async fn boost_game(game_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || boost_game_impl(game_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn boost_game_impl(game_id: String) -> Result<String, String> {
     let file = load_games_file();
     let tweaks = file.tweaks.get(&game_id).cloned().unwrap_or_default();
     let entry = find_game_entry(&game_id).ok_or("Game not found")?;
@@ -1048,8 +1160,7 @@ pub fn get_tweak_catalog() -> Vec<TweakDef> {
     catalog()
 }
 
-#[tauri::command]
-pub fn get_tweak_states() -> Vec<TweakState> {
+pub fn all_tweak_states() -> Vec<TweakState> {
     catalog()
         .iter()
         .map(|d| TweakState {
@@ -1060,35 +1171,239 @@ pub fn get_tweak_states() -> Vec<TweakState> {
         .collect()
 }
 
-// ------------------------------------------------------------
-// Registry helpers
-// ------------------------------------------------------------
-
-#[cfg(windows)]
-fn set_u32_direct(path: &str, value: &str, data: u32) -> Result<(), String> {
-    let hk = RegKey::predef(HKEY_CURRENT_USER);
-    let (key, _) = hk
-        .create_subkey_with_flags(path, KEY_SET_VALUE)
-        .map_err(|e| e.to_string())?;
-    key.set_value(value, &data).map_err(|e| e.to_string())
+#[tauri::command]
+pub async fn get_tweak_states() -> Result<Vec<TweakState>, String> {
+    tauri::async_runtime::spawn_blocking(all_tweak_states)
+        .await
+        .map_err(|e| e.to_string())
 }
 
-#[cfg(windows)]
-fn set_string_direct(path: &str, value: &str, data: &str) -> Result<(), String> {
-    let hk = RegKey::predef(HKEY_CURRENT_USER);
-    let (key, _) = hk
-        .create_subkey_with_flags(path, KEY_SET_VALUE)
-        .map_err(|e| e.to_string())?;
-    key.set_value(value, &data).map_err(|e| e.to_string())
+// ------------------------------------------------------------
+// Registry value specs — the single source of truth for what each
+// tweak writes. Apply, revert, and the Optimize snapshot/reset all
+// read from here, so they can never disagree.
+// ------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum RegVal {
+    Dword(u32),
+    Str(String),
 }
 
-#[cfg(windows)]
-fn delete_value_direct(path: &str, value: &str) -> Result<(), String> {
-    let hk = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok(key) = hk.open_subkey_with_flags(path, KEY_SET_VALUE) {
-        let _ = key.delete_value(value);
+pub struct ValueSpec {
+    /// "HKCU" or "HKLM".
+    pub hive: &'static str,
+    pub path: &'static str,
+    pub name: String,
+    /// Value when the tweak is ON. None = delete the value.
+    pub on: Option<RegVal>,
+    /// Value when the tweak is OFF. None = delete (Windows default).
+    pub off: Option<RegVal>,
+}
+
+fn spec(
+    hive: &'static str,
+    path: &'static str,
+    name: &str,
+    on: Option<RegVal>,
+    off: Option<RegVal>,
+) -> ValueSpec {
+    ValueSpec {
+        hive,
+        path,
+        name: name.to_string(),
+        on,
+        off,
     }
-    Ok(())
+}
+
+fn dw(v: u32) -> Option<RegVal> {
+    Some(RegVal::Dword(v))
+}
+fn st(v: &str) -> Option<RegVal> {
+    Some(RegVal::Str(v.to_string()))
+}
+
+const GAMEBAR: &str = r"Software\Microsoft\GameBar";
+const GAMECONFIG: &str = r"System\GameConfigStore";
+const GAMEDVR: &str = r"Software\Microsoft\Windows\CurrentVersion\GameDVR";
+const MOUSE: &str = r"Control Panel\Mouse";
+const GRAPHICS: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
+const SYSPROFILE: &str =
+    r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+const GAMES_TASK: &str =
+    r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+const TCP_INTERFACES: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
+
+/// Every registry value a tweak touches. `power_plan_high` has no specs —
+/// it is a powercfg scheme switch, snapshotted separately.
+pub fn tweak_specs(id: &str) -> Vec<ValueSpec> {
+    match id {
+        "windows_game_mode" => vec![
+            spec("HKCU", GAMEBAR, "AutoGameModeEnabled", dw(1), dw(0)),
+            spec("HKCU", GAMEBAR, "AllowAutoGameMode", dw(1), None),
+        ],
+        "game_dvr_off" => vec![
+            spec("HKCU", GAMECONFIG, "GameDVR_Enabled", dw(0), dw(1)),
+            spec("HKCU", GAMEDVR, "AppCaptureEnabled", dw(0), None),
+        ],
+        "power_plan_high" => vec![],
+        "mouse_precision_off" => vec![
+            spec("HKCU", MOUSE, "MouseSpeed", st("0"), st("1")),
+            spec("HKCU", MOUSE, "MouseThreshold1", st("0"), st("6")),
+            spec("HKCU", MOUSE, "MouseThreshold2", st("0"), st("6")),
+        ],
+        "gpu_scheduling" => vec![spec("HKLM", GRAPHICS, "HwSchMode", dw(2), None)],
+        "network_throttling" => vec![spec(
+            "HKLM",
+            SYSPROFILE,
+            "NetworkThrottlingIndex",
+            dw(0xffff_ffff),
+            None,
+        )],
+        "system_responsiveness" => vec![spec(
+            "HKLM",
+            SYSPROFILE,
+            "SystemResponsiveness",
+            dw(10),
+            None,
+        )],
+        "games_priority" => vec![
+            spec("HKLM", GAMES_TASK, "Priority", dw(6), dw(2)),
+            spec("HKLM", GAMES_TASK, "GPU Priority", dw(8), None),
+            spec("HKLM", GAMES_TASK, "Scheduling Category", st("High"), st("Medium")),
+            spec("HKLM", GAMES_TASK, "SFIO Priority", st("High"), st("Normal")),
+        ],
+        "nagle_off" => nagle_specs(),
+        "animations_off" => vec![
+            spec(
+                "HKCU",
+                r"Control Panel\Desktop\WindowMetrics",
+                "MinAnimate",
+                st("0"),
+                st("1"),
+            ),
+            spec("HKCU", r"Control Panel\Desktop", "MenuShowDelay", st("0"), st("400")),
+        ],
+        "startup_delay_off" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
+            "StartupDelayInMSec",
+            dw(0),
+            None,
+        )],
+        "background_apps_off" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
+            "GlobalUserDisabled",
+            dw(1),
+            None,
+        )],
+        "advertising_id_off" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
+            "Enabled",
+            dw(0),
+            None,
+        )],
+        "input_personalization_off" => vec![
+            spec("HKCU", "InputPersonalization", "RestrictImplicitTextCollection", dw(1), None),
+            spec("HKCU", "InputPersonalization", "RestrictImplicitInkCollection", dw(1), None),
+        ],
+        "tailored_experiences_off" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\Privacy",
+            "TailoredExperiencesWithDiagnosticDataEnabled",
+            dw(0),
+            None,
+        )],
+        "diagnostic_data_off" => vec![spec(
+            "HKLM",
+            r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
+            "AllowTelemetry",
+            dw(0),
+            None,
+        )],
+        _ => vec![],
+    }
+}
+
+#[cfg(windows)]
+fn nagle_specs() -> Vec<ValueSpec> {
+    // One pair of values per network interface. Paths are owned Strings in
+    // the snapshot; specs leak the path to &'static via a small cache so
+    // the spec type stays simple. Interface GUIDs are stable per machine.
+    use std::sync::OnceLock;
+    static PATHS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let paths = PATHS.get_or_init(|| {
+        let mut out = Vec::new();
+        if let Ok(interfaces) = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(TCP_INTERFACES, KEY_READ)
+        {
+            for sub in interfaces.enum_keys().flatten() {
+                let full = format!(r"{}\{}", TCP_INTERFACES, sub);
+                out.push(Box::leak(full.into_boxed_str()) as &'static str);
+            }
+        }
+        out
+    });
+    let mut specs = Vec::new();
+    for path in paths.iter() {
+        specs.push(spec("HKLM", path, "TcpAckFrequency", dw(1), None));
+        specs.push(spec("HKLM", path, "TCPNoDelay", dw(1), None));
+    }
+    specs
+}
+
+#[cfg(not(windows))]
+fn nagle_specs() -> Vec<ValueSpec> {
+    vec![]
+}
+
+// ------------------------------------------------------------
+// Registry read/write (generic, used by apply + snapshot/reset)
+// ------------------------------------------------------------
+
+#[cfg(windows)]
+pub fn read_reg_value(hive: &str, path: &str, name: &str) -> Option<RegVal> {
+    let root = if hive == "HKLM" {
+        HKEY_LOCAL_MACHINE
+    } else {
+        HKEY_CURRENT_USER
+    };
+    let key = RegKey::predef(root)
+        .open_subkey_with_flags(path, KEY_READ)
+        .ok()?;
+    if let Ok(v) = key.get_value::<u32, _>(name) {
+        return Some(RegVal::Dword(v));
+    }
+    if let Ok(v) = key.get_value::<String, _>(name) {
+        return Some(RegVal::Str(v));
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn read_reg_value(_hive: &str, _path: &str, _name: &str) -> Option<RegVal> {
+    None
+}
+
+/// Write (or delete, when `value` is None) an HKCU value directly.
+#[cfg(windows)]
+pub fn write_hkcu_value(path: &str, name: &str, value: &Option<RegVal>) -> Result<(), String> {
+    let hk = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = hk
+        .create_subkey_with_flags(path, KEY_SET_VALUE)
+        .map_err(|e| e.to_string())?;
+    match value {
+        Some(RegVal::Dword(v)) => key.set_value(name, v).map_err(|e| e.to_string()),
+        Some(RegVal::Str(v)) => key.set_value(name, v).map_err(|e| e.to_string()),
+        None => {
+            let _ = key.delete_value(name);
+            Ok(())
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1098,7 +1413,56 @@ fn run_powercfg(args: &str) -> Result<String, String> {
         .raw_arg(args)
         .output()
         .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Err(if !err.is_empty() { err } else { stdout });
+    }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+pub const HIGH_PERF_GUID: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+pub const BALANCED_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+
+#[cfg(windows)]
+pub fn current_power_scheme_guid() -> Option<String> {
+    let out = run_powercfg("/getactivescheme").ok()?;
+    // "Power Scheme GUID: xxxxxxxx-xxxx-...  (Balanced)"
+    out.split_whitespace()
+        .find(|w| w.len() == 36 && w.matches('-').count() == 4)
+        .map(|w| w.to_lowercase())
+}
+
+#[cfg(not(windows))]
+pub fn current_power_scheme_guid() -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+pub fn set_power_scheme(guid: &str) -> Result<(), String> {
+    match run_powercfg(&format!("/setactive {}", guid)) {
+        Ok(_) => Ok(()),
+        Err(first) => {
+            // The High Performance scheme is hidden on some installs:
+            // duplicate it into existence, then activate.
+            if guid.eq_ignore_ascii_case(HIGH_PERF_GUID) {
+                let _ = run_powercfg(&format!("/duplicatescheme {}", HIGH_PERF_GUID));
+                run_powercfg(&format!("/setactive {}", guid)).map(|_| ()).map_err(|_| {
+                    format!(
+                        "Windows refused the High Performance power plan ({})",
+                        first
+                    )
+                })
+            } else {
+                Err(first)
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_power_scheme(_guid: &str) -> Result<(), String> {
+    Err("Power plans are Windows-only".to_string())
 }
 
 // ------------------------------------------------------------
@@ -1107,52 +1471,66 @@ fn run_powercfg(args: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 #[derive(Default)]
-struct RegScript {
+pub struct RegScript {
     lines: Vec<String>,
 }
 
 #[cfg(windows)]
-fn reg_section(path: &str) -> String {
-    let (hive, rest) = path.split_once('\\').unwrap_or((path, ""));
-    let hive = match hive {
-        "HKLM" => "HKEY_LOCAL_MACHINE",
-        _ => "HKEY_CURRENT_USER",
+fn reg_section(hive: &str, path: &str) -> String {
+    let hive = if hive == "HKLM" {
+        "HKEY_LOCAL_MACHINE"
+    } else {
+        "HKEY_CURRENT_USER"
     };
-    format!("[{}\\{}]", hive, rest)
+    format!("[{}\\{}]", hive, path)
 }
 
 #[cfg(windows)]
 impl RegScript {
-    fn add_dword(&mut self, path: &str, value: &str, data: u32) {
-        self.lines
-            .push(format!("{}\n\"{}\"=dword:{:08x}", reg_section(path), value, data));
+    pub fn add_value(&mut self, hive: &str, path: &str, name: &str, value: &Option<RegVal>) {
+        let rendered = match value {
+            Some(RegVal::Dword(v)) => format!("dword:{:08x}", v),
+            Some(RegVal::Str(v)) => format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")),
+            None => "-".to_string(),
+        };
+        self.lines.push(format!(
+            "{}\n\"{}\"={}",
+            reg_section(hive, path),
+            name,
+            rendered
+        ));
     }
-    fn add_string(&mut self, path: &str, value: &str, data: &str) {
-        self.lines
-            .push(format!("{}\n\"{}\"=\"{}\"", reg_section(path), value, data));
-    }
-    fn delete(&mut self, path: &str, value: &str) {
-        self.lines
-            .push(format!("{}\n\"{}\"=-", reg_section(path), value));
-    }
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
 }
 
 #[cfg(windows)]
-fn import_elevated(script: &RegScript) -> Result<(), String> {
+pub fn import_elevated(script: &RegScript) -> Result<(), String> {
     use std::io::Write;
 
     let content = format!(
         "Windows Registry Editor Version 5.00\n\n{}",
         script.lines.join("\n\n")
     );
-    let mut path = std::env::temp_dir();
-    path.push("optimakerpro-tweaks.reg");
+    // Unique, unpredictable-enough name + create_new: a predictable temp
+    // path is a symlink/race target for an elevated reg import.
+    let nonce = crate::runtime::fnv1a(
+        format!(
+            "{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+        )
+        .as_bytes(),
+    );
+    let path = std::env::temp_dir().join(format!("optimakerpro-tweaks-{:x}.reg", nonce));
 
     {
-        let mut f = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| e.to_string())?;
         f.write_all(&[0xFF, 0xFE]).map_err(|e| e.to_string())?; // UTF-16 LE BOM — required by reg import
         for unit in content.encode_utf16() {
             f.write_all(&unit.to_le_bytes()).map_err(|e| e.to_string())?;
@@ -1161,7 +1539,7 @@ fn import_elevated(script: &RegScript) -> Result<(), String> {
 
     let ps_command = format!(
         "Start-Process reg -ArgumentList 'import \"{}\"' -Verb RunAs -Wait",
-        path.display()
+        path.display().to_string().replace('\'', "''")
     );
     let status = std::process::Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_command])
@@ -1180,202 +1558,20 @@ fn import_elevated(script: &RegScript) -> Result<(), String> {
 
 #[cfg(windows)]
 fn apply_one(id: &str, enable: bool, script: &mut RegScript) -> Result<(), String> {
-    match id {
-        "windows_game_mode" => {
-            if enable {
-                set_u32_direct(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1)?;
-                set_u32_direct(r"Software\Microsoft\GameBar", "AllowAutoGameMode", 1)?;
-            } else {
-                set_u32_direct(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 0)?;
-            }
+    if id == "power_plan_high" {
+        return set_power_scheme(if enable { HIGH_PERF_GUID } else { BALANCED_GUID });
+    }
+    let specs = tweak_specs(id);
+    if specs.is_empty() {
+        return Err(format!("Unknown tweak: {}", id));
+    }
+    for s in &specs {
+        let value = if enable { &s.on } else { &s.off };
+        if s.hive == "HKLM" {
+            script.add_value(s.hive, s.path, &s.name, value);
+        } else {
+            write_hkcu_value(s.path, &s.name, value)?;
         }
-        "game_dvr_off" => {
-            if enable {
-                set_u32_direct(r"System\GameConfigStore", "GameDVR_Enabled", 0)?;
-                set_u32_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
-                    "AppCaptureEnabled",
-                    0,
-                )?;
-            } else {
-                set_u32_direct(r"System\GameConfigStore", "GameDVR_Enabled", 1)?;
-                delete_value_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
-                    "AppCaptureEnabled",
-                )?;
-            }
-        }
-        "power_plan_high" => {
-            if enable {
-                run_powercfg("/setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")?;
-            } else {
-                run_powercfg("/setactive 381b4222-f694-41f0-9685-ff5bb260df2e")?;
-            }
-        }
-        "mouse_precision_off" => {
-            let (speed, t1, t2) = if enable { ("0", "0", "0") } else { ("1", "6", "6") };
-            set_string_direct(r"Control Panel\Mouse", "MouseSpeed", speed)?;
-            set_string_direct(r"Control Panel\Mouse", "MouseThreshold1", t1)?;
-            set_string_direct(r"Control Panel\Mouse", "MouseThreshold2", t2)?;
-        }
-        "gpu_scheduling" => {
-            if enable {
-                script.add_dword(r"HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", 2);
-            } else {
-                script.delete(r"HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode");
-            }
-        }
-        "network_throttling" => {
-            if enable {
-                script.add_dword(
-                    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
-                    "NetworkThrottlingIndex",
-                    0xffffffff,
-                );
-            } else {
-                script.delete(
-                    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
-                    "NetworkThrottlingIndex",
-                );
-            }
-        }
-        "system_responsiveness" => {
-            if enable {
-                script.add_dword(
-                    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
-                    "SystemResponsiveness",
-                    10,
-                );
-            } else {
-                script.delete(
-                    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
-                    "SystemResponsiveness",
-                );
-            }
-        }
-        "games_priority" => {
-            let path = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
-            if enable {
-                script.add_dword(path, "Priority", 6);
-                script.add_dword(path, "GPU Priority", 8);
-                script.add_string(path, "Scheduling Category", "High");
-                script.add_string(path, "SFIO Priority", "High");
-            } else {
-                script.add_dword(path, "Priority", 2);
-                script.add_string(path, "Scheduling Category", "Medium");
-                script.add_string(path, "SFIO Priority", "Normal");
-            }
-        }
-        "nagle_off" => {
-            let interfaces = RegKey::predef(HKEY_LOCAL_MACHINE)
-                .open_subkey_with_flags(
-                    r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces",
-                    KEY_READ,
-                )
-                .map_err(|e| e.to_string())?;
-            for sub in interfaces.enum_keys().flatten() {
-                let full = format!(
-                    r"HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{}",
-                    sub
-                );
-                if enable {
-                    script.add_dword(&full, "TcpAckFrequency", 1);
-                    script.add_dword(&full, "TCPNoDelay", 1);
-                } else {
-                    script.delete(&full, "TcpAckFrequency");
-                    script.delete(&full, "TCPNoDelay");
-                }
-            }
-        }
-        "animations_off" => {
-            if enable {
-                set_string_direct(r"Control Panel\Desktop\WindowMetrics", "MinAnimate", "0")?;
-                set_string_direct(r"Control Panel\Desktop", "MenuShowDelay", "0")?;
-            } else {
-                set_string_direct(r"Control Panel\Desktop\WindowMetrics", "MinAnimate", "1")?;
-                set_string_direct(r"Control Panel\Desktop", "MenuShowDelay", "400")?;
-            }
-        }
-        "startup_delay_off" => {
-            if enable {
-                set_u32_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
-                    "StartupDelayInMSec",
-                    0,
-                )?;
-            } else {
-                delete_value_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
-                    "StartupDelayInMSec",
-                )?;
-            }
-        }
-        "background_apps_off" => {
-            if enable {
-                set_u32_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
-                    "GlobalUserDisabled",
-                    1,
-                )?;
-            } else {
-                delete_value_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
-                    "GlobalUserDisabled",
-                )?;
-            }
-        }
-        "advertising_id_off" => {
-            if enable {
-                set_u32_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
-                    "Enabled",
-                    0,
-                )?;
-            } else {
-                delete_value_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
-                    "Enabled",
-                )?;
-            }
-        }
-        "input_personalization_off" => {
-            if enable {
-                set_u32_direct("InputPersonalization", "RestrictImplicitTextCollection", 1)?;
-                set_u32_direct("InputPersonalization", "RestrictImplicitInkCollection", 1)?;
-            } else {
-                delete_value_direct("InputPersonalization", "RestrictImplicitTextCollection")?;
-                delete_value_direct("InputPersonalization", "RestrictImplicitInkCollection")?;
-            }
-        }
-        "tailored_experiences_off" => {
-            if enable {
-                set_u32_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\Privacy",
-                    "TailoredExperiencesWithDiagnosticDataEnabled",
-                    0,
-                )?;
-            } else {
-                delete_value_direct(
-                    r"Software\Microsoft\Windows\CurrentVersion\Privacy",
-                    "TailoredExperiencesWithDiagnosticDataEnabled",
-                )?;
-            }
-        }
-        "diagnostic_data_off" => {
-            if enable {
-                script.add_dword(
-                    r"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection",
-                    "AllowTelemetry",
-                    0,
-                );
-            } else {
-                script.delete(
-                    r"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection",
-                    "AllowTelemetry",
-                );
-            }
-        }
-        other => return Err(format!("Unknown tweak: {}", other)),
     }
     Ok(())
 }
@@ -1427,7 +1623,7 @@ fn active_power_scheme_is_high() -> bool {
 }
 
 #[cfg(windows)]
-fn tweak_active(id: &str) -> bool {
+pub(crate) fn tweak_active(id: &str) -> bool {
     match id {
         "windows_game_mode" => read_u32_hkcu(r"Software\Microsoft\GameBar", "AutoGameModeEnabled")
             .map(|v| v != 0)
@@ -1531,19 +1727,23 @@ fn tweak_active(id: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn tweak_active(_id: &str) -> bool {
+pub(crate) fn tweak_active(_id: &str) -> bool {
     false
 }
 
 /// Apply or revert a batch of tweaks. Admin tweaks go through ONE elevated
 /// reg import (single UAC prompt); non-admin ones are written directly.
+/// Runs on a background thread: UAC waits and verification must never
+/// freeze the window.
 #[tauri::command]
-pub fn set_tweaks(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, String> {
-    set_tweaks_impl(ids, enabled)
+pub async fn set_tweaks(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, String> {
+    tauri::async_runtime::spawn_blocking(move || set_tweaks_impl(ids, enabled))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(windows)]
-fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, String> {
+pub(crate) fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, String> {
     let defs = catalog();
     let mut script = RegScript::default();
 
@@ -1563,7 +1763,8 @@ fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, S
         import_elevated(&script)?;
     }
 
-    // Verify (give UAC/reg a moment to finish).
+    // Verify by reading the values back. Direct writes are instant; only
+    // the elevated import can lag, so retries are short and bounded.
     let mut states = Vec::new();
     for id in &ids {
         if !defs.iter().any(|d| d.id == *id) {
@@ -1571,8 +1772,8 @@ fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, S
         }
         let mut active = tweak_active(id);
         if active != enabled {
-            for _ in 0..6 {
-                std::thread::sleep(std::time::Duration::from_millis(400));
+            for _ in 0..4 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
                 active = tweak_active(id);
                 if active == enabled {
                     break;
@@ -1596,14 +1797,22 @@ fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, S
 }
 
 #[cfg(not(windows))]
-fn set_tweaks_impl(_ids: Vec<String>, _enabled: bool) -> Result<Vec<TweakState>, String> {
+pub(crate) fn set_tweaks_impl(_ids: Vec<String>, _enabled: bool) -> Result<Vec<TweakState>, String> {
     Err("System tweaks are Windows-only".to_string())
 }
 
 /// Mode presets: balanced = conservative, performance = safe tweaks on
 /// (advanced ones stay opt-in), custom = whatever the user toggled.
+/// A preset only turns its own tweaks ON — it never silently turns off
+/// optimizations the user enabled themselves.
 #[tauri::command]
-pub fn set_game_mode(mode: String) -> Result<Vec<TweakState>, String> {
+pub async fn set_game_mode(mode: String) -> Result<Vec<TweakState>, String> {
+    tauri::async_runtime::spawn_blocking(move || set_game_mode_blocking(mode))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_game_mode_blocking(mode: String) -> Result<Vec<TweakState>, String> {
     let ids: Vec<String> = match mode.as_str() {
         "balanced" => vec!["windows_game_mode".into(), "game_dvr_off".into()],
         "performance" => vec![
@@ -1621,30 +1830,101 @@ pub fn set_game_mode(mode: String) -> Result<Vec<TweakState>, String> {
 
 #[cfg(windows)]
 fn set_game_mode_impl(ids: Vec<String>) -> Result<Vec<TweakState>, String> {
-    if ids.is_empty() {
-        return Ok(catalog()
-            .iter()
-            .map(|d| TweakState {
-                id: d.id.to_string(),
-                active: tweak_active(d.id),
-                error: None,
-            })
-            .collect());
+    if !ids.is_empty() {
+        let results = set_tweaks_impl(ids, true)?;
+        // Surface the first hard failure, but always return full state so
+        // the UI can sync every card, not just the preset's.
+        if let Some(failed) = results.iter().find(|r| r.error.is_some()) {
+            let mut states = all_tweak_states();
+            for st in states.iter_mut() {
+                if st.id == failed.id {
+                    st.error = failed.error.clone();
+                }
+            }
+            return Ok(states);
+        }
     }
-    // Turn off safe tweaks that the preset doesn't include.
-    let safe_off: Vec<String> = catalog()
-        .iter()
-        .filter(|d| !d.needs_admin && !ids.contains(&d.id.to_string()))
-        .filter(|d| tweak_active(d.id))
-        .map(|d| d.id.to_string())
-        .collect();
-    if !safe_off.is_empty() {
-        let _ = set_tweaks(safe_off, false);
-    }
-    set_tweaks(ids, true)
+    Ok(all_tweak_states())
 }
 
 #[cfg(not(windows))]
 fn set_game_mode_impl(_ids: Vec<String>) -> Result<Vec<TweakState>, String> {
     Err("Game Mode presets are Windows-only".to_string())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_tweaks_serialize_snake_case_for_the_ui() {
+        let t = GameTweaks {
+            disable_cpu0: true,
+            disable_ecores: false,
+            disable_smt: true,
+            fso_off: false,
+        };
+        let json = serde_json::to_string(&t).unwrap();
+        assert!(json.contains("\"disable_cpu0\":true"), "{}", json);
+        assert!(json.contains("\"disable_smt\":true"), "{}", json);
+        assert!(!json.contains("disableCpu0"), "{}", json);
+    }
+
+    #[test]
+    fn old_camel_case_games_file_still_loads() {
+        let json = r#"{"manual":[{"id":"m1","name":"Game","exePath":"C:\\g.exe",
+            "exeName":"g.exe","source":"Manual",
+            "tweaks":{"disableCpu0":true,"disableEcores":false,"disableSmt":false,"fsoOff":true}}],
+            "hidden":[],"tweaks":{"m1":{"disableCpu0":false,"disableEcores":true,
+            "disableSmt":false,"fsoOff":false}}}"#;
+        let file: GamesFile = serde_json::from_str(json).unwrap();
+        assert_eq!(file.manual[0].exe_path, r"C:\g.exe");
+        assert!(file.manual[0].tweaks.disable_cpu0);
+        assert!(file.manual[0].tweaks.fso_off);
+        assert!(file.tweaks["m1"].disable_ecores);
+    }
+
+    #[test]
+    fn every_catalog_tweak_has_specs_or_is_power_plan() {
+        for def in catalog() {
+            if def.id == "power_plan_high" {
+                assert!(tweak_specs(def.id).is_empty());
+                continue;
+            }
+            #[cfg(not(windows))]
+            if def.id == "nagle_off" {
+                continue; // interface list only exists on Windows
+            }
+            let specs = tweak_specs(def.id);
+            assert!(!specs.is_empty(), "{} has no value specs", def.id);
+            for s in &specs {
+                assert_ne!(s.on, s.off, "{} {} on==off", def.id, s.name);
+                // Admin tweaks must write HKLM, safe ones HKCU — the UAC
+                // batching depends on it.
+                if def.needs_admin {
+                    assert_eq!(s.hive, "HKLM", "{} {}", def.id, s.name);
+                } else {
+                    assert_eq!(s.hive, "HKCU", "{} {}", def.id, s.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn find_main_exe_prefers_folder_named_exe_and_skips_helpers() {
+        let root = std::env::temp_dir().join(format!(
+            "optimakerpro-test-{}-game",
+            std::process::id()
+        ));
+        let game_dir = root.join("Star Racer");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::write(game_dir.join("StarRacer.exe"), vec![0u8; 100]).unwrap();
+        std::fs::write(game_dir.join("BigEngine.exe"), vec![0u8; 5000]).unwrap();
+        std::fs::write(game_dir.join("UnityCrashHandler64.exe"), vec![0u8; 9000]).unwrap();
+        std::fs::write(game_dir.join("setup.exe"), vec![0u8; 9000]).unwrap();
+        let found = find_main_exe(&game_dir).unwrap();
+        assert_eq!(found.file_name().unwrap(), "StarRacer.exe");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
