@@ -20,17 +20,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-            -f "ref=refs/tags/optimakerpro-v${version}" -f "sha=${GITHUB_SHA}"
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/optimakerpro-v${version}" >/dev/null 2>&1; then
+            echo "Tag optimakerpro-v${version} already exists — nothing to do."
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/optimakerpro-v${version}" -f "sha=${GITHUB_SHA}"
+          fi
 
   build:
     needs: [prepare-release-tag]
+    # Build exactly once per release: on the version tag (created by the
+    # job above from a "Release v" main commit, or pushed manually) or on
+    # manual dispatch. The main push itself never builds.
     if: >-
       always() &&
       (
         (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/optimakerpro-v')) ||
-        github.event_name == 'workflow_dispatch' ||
-        needs.prepare-release-tag.result == 'success'
+        github.event_name == 'workflow_dispatch'
       )
     strategy:
       fail-fast: false
