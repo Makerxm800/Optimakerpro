@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Optimakerpro</title>
-  <link rel="stylesheet" href="style.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=14" />
   <link rel="icon" href="logo.png" />
 </head>
 <body>
@@ -90,10 +90,17 @@
                 <p class="muted" id="scoreSub">Live memory, processor, and storage details will appear here.</p>
                 <div class="stats-status" id="statsStatus" role="status" aria-live="polite">Starting system check…</div>
                 <button class="btn btn-sm hidden" id="retryStatsBtn" type="button">Try again</button>
-                <button class="btn btn-primary btn-lg" id="optimizeBtn">
-                  <svg viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
-                  Optimize now
-                </button>
+                <div class="flow-actions">
+                  <button class="btn btn-lg" id="scanDashBtn">
+                    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    Scan PC
+                  </button>
+                  <button class="btn btn-primary btn-lg optimize-toggle" id="optimizeToggleBtn" disabled aria-pressed="false">
+                    <svg viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+                    <span id="optimizeToggleLabel">Optimize</span>
+                  </button>
+                </div>
+                <p class="flow-hint" id="flowHint">Scan first — nothing runs until you ask. Then one press applies the optimizations; press again to reset everything back.</p>
                 <div class="mini-progress hidden" id="optimizeProgress">
                   <div class="bar"><i id="optimizeBar"></i></div>
                   <span class="mini-progress-label" id="optimizeStatus"></span>
@@ -131,11 +138,28 @@
                 <div class="stat-icon"><svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></div>
                 <div class="stat-body">
                   <span class="stat-label">Junk found</span>
-                  <strong class="stat-value" id="statJunk">Run a scan</strong>
-                  <span class="stat-sub" id="statJunkSub">from the Cleanup page</span>
+                  <strong class="stat-value" id="statJunk">—</strong>
+                  <span class="stat-sub" id="statJunkSub">press Scan PC</span>
                 </div>
               </div>
             </div>
+          </div>
+
+          <div class="card findings-card hidden" id="findingsCard">
+            <div class="findings-head">
+              <div>
+                <h3>Scan results</h3>
+                <span class="muted" id="findingsWhen"></span>
+              </div>
+              <span class="findings-junk" id="findingsJunk"></span>
+            </div>
+            <div class="findings-junk-row">
+              <p class="muted" id="findingsJunkText"></p>
+              <button class="btn btn-sm" id="findingsCleanupBtn">Review in Cleanup</button>
+            </div>
+            <h4 class="findings-sub" id="findingsOptTitle">Optimizations ready to apply</h4>
+            <ul class="opt-list" id="optList"></ul>
+            <p class="findings-note" id="findingsNote">Your current settings are saved before anything changes. Reset restores them exactly. Junk deletion is separate and permanent — the Optimize toggle never deletes files.</p>
           </div>
 
           <h3 class="section-title">Feature quick access</h3>
@@ -187,7 +211,7 @@
           <div class="card toolbar-card">
             <div class="toolbar-text">
               <h2>Junk cleanup</h2>
-              <p class="muted">Scans temp folders and caches. Only files older than an hour are touched, and locked files are skipped automatically.</p>
+              <p class="muted">Scans temp folders and caches. Only files older than an hour are touched, and locked files are skipped automatically. Deleting junk is permanent — it is separate from the Optimize toggle.</p>
             </div>
             <div class="toolbar-actions">
               <button class="btn" id="scanBtn">
@@ -278,7 +302,7 @@
               </div>
               <div class="game-hero-title">
                 <h2>Game Mode</h2>
-                <p class="muted">Pick a mode, activate optimizations and tune each game. Games are detected automatically while Optimakerpro is running.</p>
+                <p class="muted">Pick a mode, activate optimizations and tune each game. Detection starts when you open Game Mode — nothing scans in the background before that.</p>
                 <div class="mode-pills" id="modePills">
                   <button class="mode-pill" data-mode="balanced">Balanced</button>
                   <button class="mode-pill" data-mode="performance">Performance</button>
@@ -291,7 +315,7 @@
                 <span class="gm-dot"></span>
                 <span id="gmPillText">NO GAME RUNNING</span>
               </span>
-              <span class="muted" id="gmStatusText">Detection is on — launch a game.</span>
+              <span class="muted" id="gmStatusText">Detection is on while Game Mode is used — launch a game.</span>
               <div class="game-hero-actions">
                 <button class="btn btn-sm hidden" id="boostGameBtn">
                   <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -304,7 +328,10 @@
 
           <div class="row-head">
             <h3 class="section-title">My Games</h3>
-            <button class="btn btn-sm" id="addGameBtn">+ Add game</button>
+            <div class="row-head-actions">
+              <button class="btn btn-sm" id="refreshGamesBtn" title="Re-detect installed games">↻ Refresh</button>
+              <button class="btn btn-sm" id="addGameBtn">+ Add game</button>
+            </div>
           </div>
           <div class="games-row" id="gamesRow"></div>
 
@@ -336,9 +363,9 @@
                   <input type="text" id="settingsSearch" placeholder="Search" aria-label="Search settings" autocomplete="off" />
                 </label>
                 <nav class="settings-nav" id="settingsNav">
-                  <button class="settings-nav-item active" data-section="general"><span class="section-ico">⚙</span>General</button>
-                  <button class="settings-nav-item" data-section="features"><span class="section-ico">✦</span>Features</button>
-                  <button class="settings-nav-item" data-section="about"><span class="section-ico">i</span>About</button>
+                  <button class="settings-nav-item active" data-section="general"><span class="section-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>General</button>
+                  <button class="settings-nav-item" data-section="features"><span class="section-ico"><svg viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg></span>Features</button>
+                  <button class="settings-nav-item" data-section="about"><span class="section-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span>About</button>
                 </nav>
                 <div class="settings-sidebar-foot">
                   <strong>Optimakerpro</strong>
@@ -448,6 +475,6 @@
   </div>
 
   <div class="toasts" id="toasts"></div>
-  <script src="main.js?v=13"></script>
+  <script src="main.js?v=14"></script>
 </body>
 </html>
