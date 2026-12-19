@@ -13,8 +13,10 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APP_VALUE: &str = "Optimakerpro";
 
 #[tauri::command]
-pub fn list_startup() -> Result<Vec<StartupItem>, String> {
-    list_startup_impl()
+pub async fn list_startup() -> Result<Vec<StartupItem>, String> {
+    tauri::async_runtime::spawn_blocking(list_startup_impl)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -23,8 +25,10 @@ pub fn set_launch_on_startup(enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn remove_startup_item(location: String, name: String) -> Result<(), String> {
-    remove_startup_item_impl(location, name)
+pub async fn remove_startup_item(location: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || remove_startup_item_impl(location, name))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(windows)]
@@ -46,7 +50,7 @@ fn list_startup_impl() -> Result<Vec<StartupItem>, String> {
             });
         }
     }
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items.sort_by_key(|a| a.name.to_lowercase());
     Ok(items)
 }
 
@@ -61,8 +65,8 @@ fn set_launch_on_startup_impl(enabled: bool) -> Result<(), String> {
     use winreg::RegKey;
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu
-        .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_QUERY_VALUE)
+    let (key, _) = hkcu
+        .create_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_QUERY_VALUE)
         .map_err(|e| e.to_string())?;
     if enabled {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -84,15 +88,39 @@ fn remove_startup_item_impl(location: String, name: String) -> Result<(), String
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
     use winreg::RegKey;
 
-    let hive = if location == "HKLM" {
+    let is_hklm = location == "HKLM";
+    let hive = if is_hklm {
         HKEY_LOCAL_MACHINE
     } else {
         HKEY_CURRENT_USER
     };
     let key = RegKey::predef(hive)
         .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
-        .map_err(|e| e.to_string())?;
-    key.delete_value(&name).map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            if is_hklm {
+                "This entry is machine-wide (HKLM) and needs administrator rights to remove. Optimakerpro runs without admin — remove it in Windows Settings → Apps → Startup, or run Optimakerpro as administrator.".to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+    key.delete_value(&name).map_err(|e| {
+        if is_hklm {
+            "This entry is machine-wide (HKLM) and needs administrator rights to remove.".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
+
+    // Removing our own entry must not fight the Settings toggle: keep the
+    // saved setting in sync so it doesn't silently re-add itself.
+    if name == APP_VALUE {
+        let mut settings = crate::settings::load();
+        if settings.launch_on_startup {
+            settings.launch_on_startup = false;
+            let _ = crate::settings::save(&settings);
+            crate::runtime::apply(&settings);
+        }
+    }
     Ok(())
 }
 

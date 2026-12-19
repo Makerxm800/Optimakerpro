@@ -6,6 +6,10 @@
 
 "use strict";
 
+/* Single source for the version shown in preview/demo strings.
+   Keep in sync with package.json, Cargo.toml and tauri.conf.json. */
+const APP_VERSION = "1.1.0";
+
 const T = (typeof window !== "undefined" && window.__TAURI__) || null;
 // Only treat Tauri as available when the IPC surface is actually present —
 // a half-injected global must never kill the whole script.
@@ -38,6 +42,10 @@ const state = {
   settingsSection: "general",
   platform: { id: detectedOs, label: detectedOs ? platformName(detectedOs) : "Detecting system", arch: "" },
   systemCheck: "checking",
+  scannedAt: null,
+  scanning: false,
+  optimize: { applied: false, tweak_ids: [], applied_at: 0 },
+  catalogLoaded: false,
   statsPolling: false,
   statsTimer: null,
   statsUpdatedAt: null,
@@ -291,17 +299,39 @@ function escClose(e) {
   if (e.key === "Escape") closeModal();
 }
 
+function confirmDialog(title, body, actionLabel = "Remove") {
+  return new Promise((resolve) => {
+    const box = openModal(`
+      <h2>${esc(title)}</h2>
+      <p class="modal-detail">${esc(body)}</p>
+      <div class="modal-actions">
+        <button class="btn" id="confirmCancel">Cancel</button>
+        <button class="btn btn-primary" id="confirmOk">${esc(actionLabel)}</button>
+      </div>
+    `);
+    box.querySelector("#confirmCancel").addEventListener("click", () => {
+      closeModal();
+      resolve(false);
+    });
+    box.querySelector("#confirmOk").addEventListener("click", () => {
+      closeModal();
+      resolve(true);
+    });
+  });
+}
+
 /* ============================================================
    Demo mode (when opened in a plain browser, outside Tauri)
    ============================================================ */
 
 const demoSettings = {
-  autoMemoryBoost: true,
-  autoCleanup: true,
+  autoMemoryBoost: false,
+  autoCleanup: false,
   silentMode: false,
   cleanupIntervalHours: 12,
   launchOnStartup: false,
   reduceAnimations: false,
+  gameMode: "balanced",
 };
 
 const demoCatalog = [
@@ -351,6 +381,9 @@ let demoTweakStates = {
 
 const demoAddPool = ["Elden Ring", "Hades II", "Baldur's Gate 3", "Apex Legends"];
 
+let demoOptimizeState = { applied: false, applied_at: 0, tweak_ids: [] };
+let demoOptimizeSnapshot = null;
+
 async function demoInvoke(cmd, args = {}) {
   await sleep(180 + Math.random() * 350);
   switch (cmd) {
@@ -359,13 +392,13 @@ async function demoInvoke(cmd, args = {}) {
     case "save_settings":
       return args.newSettings;
     case "get_app_info":
-      return { name: "Optimakerpro", version: "1.0.6", os: detectedOs || "windows", arch: "x86_64" };
+      return { name: "Optimakerpro", version: APP_VERSION, os: detectedOs || "windows", arch: "x86_64" };
     case "get_system_info":
       return {
         os_name: platformName(detectedOs || "windows"),
-        os_version: "Preview data",
+        os_version: "11",
         arch: "x86_64",
-        cpu_name: "Preview CPU 8-Core",
+        cpu_name: "8-Core Processor",
         cpu_cores: 8,
         cpu_usage: 14 + Math.random() * 30,
         mem_total_bytes: 17_000_000_000,
@@ -413,7 +446,7 @@ async function demoInvoke(cmd, args = {}) {
       return null;
     case "check_for_updates":
       return {
-        current_version: "1.0.6",
+        current_version: APP_VERSION,
         available: false,
         version: null,
         notes: "Clear live system status, platform-aware controls, and a refreshed dashboard.",
@@ -443,12 +476,10 @@ async function demoInvoke(cmd, args = {}) {
       }
       const ids = presets[args.mode];
       if (!ids) throw new Error(`Unknown mode: ${args.mode}`);
-      // Turn off safe tweaks the preset doesn't include (mirrors the backend).
-      for (const def of demoCatalog) {
-        if (!def.needs_admin && !ids.includes(def.id)) demoTweakStates[def.id] = false;
-      }
+      // A preset only turns its own tweaks on (mirrors the backend) and
+      // returns the full state so every card can sync.
       for (const id of ids) demoTweakStates[id] = true;
-      return ids.map((id) => ({ id, active: true, error: null }));
+      return demoCatalog.map((d) => ({ id: d.id, active: !!demoTweakStates[d.id], error: null }));
     }
     case "get_core_topology":
       return { cores: 8, logical: 16, e_cores: 0, smt: true };
@@ -471,6 +502,34 @@ async function demoInvoke(cmd, args = {}) {
     }
     case "boost_game":
       return "Game pinned to the selected cores (preview data)";
+    case "get_optimize_state":
+      return { ...demoOptimizeState };
+    case "apply_optimization": {
+      const ids = (args.ids || []).filter((id) => demoCatalog.some((d) => d.id === id));
+      if (!ids.length) throw new Error("Nothing selected to optimize");
+      if (demoOptimizeState.applied && ids.every((id) => demoOptimizeState.tweak_ids.includes(id))) {
+        throw new Error("Optimization is already on — press Reset first if you want to redo it");
+      }
+      if (!demoOptimizeSnapshot) demoOptimizeSnapshot = { ...demoTweakStates };
+      for (const id of ids) demoTweakStates[id] = true;
+      demoOptimizeState = {
+        applied: true,
+        applied_at: Math.floor(Date.now() / 1000),
+        tweak_ids: Array.from(new Set([...demoOptimizeState.tweak_ids, ...ids])),
+      };
+      return {
+        state: { ...demoOptimizeState },
+        results: ids.map((id) => ({ id, active: true, error: null })),
+      };
+    }
+    case "reset_optimization": {
+      if (!demoOptimizeState.applied) throw new Error("Optimization is not on — nothing to reset");
+      const restored = demoOptimizeState.tweak_ids.length;
+      if (demoOptimizeSnapshot) demoTweakStates = { ...demoOptimizeSnapshot };
+      demoOptimizeSnapshot = null;
+      demoOptimizeState = { applied: false, applied_at: 0, tweak_ids: [] };
+      return { state: { ...demoOptimizeState }, restored, failures: [] };
+    }
     default:
       return null;
   }
@@ -493,7 +552,10 @@ function setPage(page) {
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   $("#pageTitle").textContent = PAGE_TITLES[page] || "Optimakerpro";
-  if (page === "performance") refreshPerformancePage();
+  if (page === "performance") {
+    renderPerformanceStats(); // from the last snapshot, no waiting for a poll
+    refreshPerformancePage();
+  }
   if (page === "game" && state.platform.id === "windows") refreshGameData();
 }
 
@@ -569,22 +631,32 @@ function persistSettings() {
 
 function syncSettingUI() {
   const s = state.settings;
-  if (!s) return;
   $$(".switch[data-setting]").forEach((sw) => {
     const windowsOnly = ["autoMemoryBoost", "launchOnStartup"].includes(sw.dataset.setting);
-    sw.disabled = windowsOnly && state.platform.id !== "windows";
+    // Disabled until settings actually load — toggling early used to crash.
+    sw.disabled = !s || (windowsOnly && state.platform.id !== "windows");
+    if (!s) return;
     sw.setAttribute("aria-checked", String(!!s[sw.dataset.setting] && !sw.disabled));
   });
+  if (!s) return;
   $("#silentChip").classList.toggle("on", !!s.silentMode);
+  syncModePills();
   $("#cleanupInterval").value = String(s.cleanupIntervalHours);
   document.body.classList.toggle("no-anim", !!s.reduceAnimations);
 }
 
 async function toggleSetting(key) {
+  if (!state.settings) return;
   if ((key === "autoMemoryBoost" || key === "launchOnStartup") && state.platform.id !== "windows") return;
   state.settings[key] = !state.settings[key];
   syncSettingUI();
-  await persistSettings();
+  const saved = await persistSettings();
+  if (!saved) {
+    // Honest UI: if the save failed, the toggle goes back — no fake success.
+    state.settings[key] = !state.settings[key];
+    syncSettingUI();
+    return;
+  }
   const names = {
     autoMemoryBoost: "Auto Memory Boost",
     autoCleanup: "Auto Cleanup",
@@ -594,7 +666,7 @@ async function toggleSetting(key) {
   };
   toast(`${names[key] || key} ${state.settings[key] ? "enabled" : "disabled"}`, {
     kind: state.settings[key] ? "good" : "",
-    body: key === "silentMode" && state.settings[key] ? "Background scans and notifications are paused." : "",
+    body: key === "silentMode" && state.settings[key] ? "Background activity, stats polling and notifications are paused." : "",
   });
 }
 
@@ -660,6 +732,12 @@ function withTimeout(promise, ms) {
 
 async function pollStats() {
   if (state.statsPolling) return;
+  if (state.settings?.silentMode && state.snapshot) {
+    // Silent mode really pauses background work, including this poll.
+    clearTimeout(state.statsTimer);
+    state.statsTimer = setTimeout(pollStats, 30000);
+    return;
+  }
   state.statsPolling = true;
   try {
     const snapshot = await withTimeout(invoke("get_system_info"), 10000);
@@ -765,55 +843,248 @@ function renderActivity() {
     .join("");
 }
 
-/* Optimize now: safe quick sweep + memory boost */
-async function optimizeNow() {
-  const btn = $("#optimizeBtn");
+/* ============================================================
+   Scan-first flow + one Optimize/Reset toggle
+   ============================================================ */
+
+function selectedOptIds() {
+  return $$("#optList input[type=checkbox]:checked").map((cb) => cb.dataset.id);
+}
+
+function renderOptimizeToggle() {
+  const btn = $("#optimizeToggleBtn");
+  const label = $("#optimizeToggleLabel");
+  const hint = $("#flowHint");
+  if (!btn) return;
+  const applied = !!state.optimize.applied;
+  btn.classList.toggle("is-on", applied);
+  btn.setAttribute("aria-pressed", String(applied));
+  label.textContent = applied ? "Reset optimization" : "Optimize";
+  if (state.platform.id !== "windows") {
+    btn.disabled = true;
+    hint.textContent =
+      "System optimizations are Windows-only. Junk cleanup and live monitoring work here — use Cleanup for a permanent sweep.";
+    return;
+  }
+  if (applied) {
+    btn.disabled = false;
+    const when = state.optimize.applied_at
+      ? ` since ${new Date(state.optimize.applied_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+      : "";
+    hint.innerHTML = `<strong>Optimization is ON</strong>${esc(when)} — ${state.optimize.tweak_ids.length} optimizations applied. Press Reset to restore your original settings exactly.`;
+    return;
+  }
+  const ready = !!state.scannedAt && selectedOptIds().length > 0;
+  btn.disabled = !ready;
+  hint.textContent = !state.scannedAt
+    ? "Scan first — nothing runs until you ask. Then one press applies the optimizations; press again to reset everything back."
+    : selectedOptIds().length
+      ? `${selectedOptIds().length} optimizations selected below. One press applies them once; your originals are saved for Reset.`
+      : "Scan complete. Tick at least one optimization below to enable Optimize.";
+}
+
+function renderFindings() {
+  const card = $("#findingsCard");
+  if (!card || !state.scannedAt) return;
+  card.classList.remove("hidden");
+  $("#findingsWhen").textContent = state.optimize.applied
+    ? `Scanned ${timeAgo(state.scannedAt)} · optimization is on`
+    : `Scanned ${timeAgo(state.scannedAt)} · nothing was changed yet`;
+  const junk = state.junk || [];
+  const junkTotal = junk.reduce((a, b) => a + b.size_bytes, 0);
+  const junkFiles = junk.reduce((a, b) => a + b.file_count, 0);
+  $("#findingsJunk").textContent = junkTotal ? `${fmtBytes(junkTotal)} junk` : "No junk";
+  $("#findingsJunkText").textContent = junkTotal
+    ? `${fmtBytes(junkTotal)} in ${junkFiles} files across ${junk.filter((i) => i.size_bytes > 0).length} categories. Deleting junk is permanent and separate — review it in Cleanup.`
+    : "No junk worth deleting was found. Deleting junk is permanent and separate from Optimize.";
+
+  const list = $("#optList");
+  const title = $("#findingsOptTitle");
+  if (state.platform.id !== "windows") {
+    title.textContent = "Optimizations";
+    list.innerHTML = `<li class="list-empty">Windows system optimizations aren't available on this platform.</li>`;
+    renderOptimizeToggle();
+    return;
+  }
+  if (state.optimize.applied) {
+    title.textContent = "Optimization is ON";
+    const appliedDefs = state.catalog.filter((d) => state.optimize.tweak_ids.includes(d.id));
+    list.innerHTML = appliedDefs
+      .map(
+        (d) => `
+      <li class="opt-row is-active">
+        <span class="opt-check-on">✓</span>
+        <span class="opt-text"><strong>${esc(d.title)}</strong><span>${esc(categoryLabel(d.category))}</span></span>
+        <span class="badge ${d.badge}">${d.badge === "safe" ? "Safe" : "Advanced"}</span>
+      </li>`
+      )
+      .join("");
+    renderOptimizeToggle();
+    return;
+  }
+  const pending = state.catalog.filter((d) => !state.tweakStates[d.id]?.active);
+  const already = state.catalog.length - pending.length;
+  title.textContent = pending.length
+    ? `Optimizations ready to apply${already ? ` · ${already} already active` : ""}`
+    : "All optimizations already active";
+  if (!pending.length) {
+    list.innerHTML = `<li class="list-empty">Every optimization in the catalog is already on. Nothing to apply.</li>`;
+  } else {
+    list.innerHTML = pending
+      .map(
+        (d) => `
+      <li>
+        <label class="opt-row">
+          <input type="checkbox" data-id="${esc(d.id)}" ${d.badge === "safe" ? "checked" : ""} aria-label="Include ${esc(d.title)}" />
+          <span class="opt-text"><strong>${esc(d.title)}</strong><span>${esc(categoryLabel(d.category))}${d.needs_admin ? " · admin" : ""}${d.needs_restart ? " · restart" : ""}</span></span>
+          <span class="badge ${d.badge}">${d.badge === "safe" ? "Safe" : "Advanced"}</span>
+        </label>
+      </li>`
+      )
+      .join("");
+    list.querySelectorAll('input[type="checkbox"]').forEach((cb) =>
+      cb.addEventListener("change", renderOptimizeToggle)
+    );
+  }
+  renderOptimizeToggle();
+}
+
+/* One scan, shared by Dashboard and Cleanup: junk categories with honest
+   per-category progress, plus current optimization states. */
+async function runScan() {
+  if (state.scanning) return;
+  state.scanning = true;
+  const dashBtn = $("#scanDashBtn");
+  const cleanScanBtn = $("#scanBtn");
+  const wrap = $("#optimizeProgress");
+  const bar = $("#optimizeBar");
+  const label = $("#optimizeStatus");
+  const scanWrap = $("#scanProgress");
+  const scanBar = $("#scanBar");
+  const scanLabel = $("#scanStatus");
+  dashBtn?.classList.add("busy");
+  cleanScanBtn?.classList.add("busy");
+  wrap.classList.remove("hidden");
+  scanWrap.classList.remove("hidden");
+  bar.classList.add("indeterminate");
+  scanBar.classList.add("indeterminate");
+  label.textContent = "Scanning…";
+  scanLabel.textContent = "Scanning temp folders and caches…";
+  $("#cleanSummary").classList.add("hidden");
+  try {
+    const items = await invoke("scan_junk");
+    state.junk = items;
+    if (state.platform.id === "windows") {
+      if (!state.catalogLoaded) {
+        state.catalog = await invoke("get_tweak_catalog");
+        state.catalogLoaded = true;
+      }
+      const states = await invoke("get_tweak_states");
+      state.tweakStates = Object.fromEntries(states.map((x) => [x.id, x]));
+    }
+    state.scannedAt = Date.now();
+    renderCleanList();
+    const total = items.reduce((a, b) => a + b.size_bytes, 0);
+    $("#statJunk").textContent = fmtBytes(total);
+    $("#statJunkSub").textContent = `${items.reduce((a, b) => a + b.file_count, 0)} files found`;
+    label.textContent = `Scan complete — found ${fmtBytes(total)} of junk`;
+    scanLabel.textContent = `Found ${fmtBytes(total)} of junk`;
+    renderFindings();
+    renderStats();
+  } catch (e) {
+    toast("Scan failed", { body: String(e), kind: "err" });
+    label.textContent = "Scan failed";
+    scanLabel.textContent = "Scan failed";
+  } finally {
+    state.scanning = false;
+    dashBtn?.classList.remove("busy");
+    cleanScanBtn?.classList.remove("busy");
+    bar.classList.remove("indeterminate");
+    scanBar.classList.remove("indeterminate");
+    await animateBar(bar, 100, 300);
+    scanBar.style.width = "100%";
+    setTimeout(() => {
+      wrap.classList.add("hidden");
+      scanWrap.classList.add("hidden");
+      bar.style.width = "0%";
+      scanBar.style.width = "0%";
+    }, 650);
+  }
+}
+
+async function toggleOptimize() {
+  const btn = $("#optimizeToggleBtn");
   const wrap = $("#optimizeProgress");
   const bar = $("#optimizeBar");
   const label = $("#optimizeStatus");
   btn.classList.add("busy");
   wrap.classList.remove("hidden");
-  label.textContent = "Sweeping temp files…";
   bar.classList.add("indeterminate");
-  await animateBar(bar, 35, 900);
   try {
-    const ids = ["user_temp", "shader_cache", "thumbnails", "crash_dumps"];
-    const res = await invoke("clean_junk", { ids });
-    let boost = null;
-    if (state.platform.id === "windows") {
-      label.textContent = "Boosting memory…";
-      await animateBar(bar, 70, 700);
-      boost = await invoke("boost_memory");
+    if (state.optimize.applied) {
+      label.textContent = "Resetting to your original settings…";
+      const res = await invoke("reset_optimization");
+      state.optimize = res.state;
+      if (res.failures && res.failures.length) {
+        toast("Reset partly failed", {
+          kind: "err",
+          body: `${res.restored} values restored. Still applied: ${res.failures.join("; ")}`,
+        });
+      } else {
+        toast("Optimization reset", {
+          kind: "good",
+          body: `${res.restored} original values restored and verified.`,
+        });
+        pushActivity({ icon: "good", title: "Optimization reset", sub: "Original settings restored" });
+      }
     } else {
-      label.textContent = "Refreshing system details…";
+      const ids = selectedOptIds();
+      if (!ids.length) return;
+      const needsAdmin = ids.some((id) => state.catalog.find((d) => d.id === id)?.needs_admin);
+      label.textContent = needsAdmin
+        ? "Applying optimizations — Windows will ask for permission once…"
+        : "Applying optimizations…";
+      const res = await invoke("apply_optimization", { ids });
+      state.optimize = res.state;
+      res.results.forEach((r) => {
+        state.tweakStates[r.id] = r;
+      });
+      summarizeTweakResults(res.results, true);
+      pushActivity({
+        icon: "good",
+        title: "Optimization applied",
+        sub: `${res.results.filter((r) => !r.error).length} optimizations on · Reset anytime`,
+      });
     }
-    await animateBar(bar, 100, 500);
-    state.history.cleans.unshift({ at: Date.now(), freed: res.freed_bytes });
-    state.history.cleans = state.history.cleans.slice(0, 20);
-    if (boost) {
-      state.history.boosts.unshift({ at: Date.now(), freed: boost.freed_bytes });
-      state.history.boosts = state.history.boosts.slice(0, 20);
+    if (state.platform.id === "windows") {
+      const states = await invoke("get_tweak_states");
+      state.tweakStates = Object.fromEntries(states.map((x) => [x.id, x]));
+      if (state.catalogLoaded) renderTweaks();
     }
-    saveJSON("opm-history", state.history);
-    renderActivity();
-    toast(boost ? `Freed ${fmtBytes(res.freed_bytes + boost.freed_bytes)} total` : `Cleanup freed ${fmtBytes(res.freed_bytes)}`, {
-      kind: "good",
-      body: boost ? `Cleanup: ${fmtBytes(res.freed_bytes)} · Memory: ${fmtBytes(boost.freed_bytes)}` : "System cleanup completed.",
-    });
-    state.junk = null;
-    $("#statJunk").textContent = "Run a scan";
-    $("#statJunkSub").textContent = "from the Cleanup page";
-    pollStats();
+    renderFindings();
+    renderOptimizeToggle();
   } catch (e) {
-    toast("Optimization hit a snag", { body: String(e), kind: "err" });
+    toast(state.optimize.applied ? "Reset failed" : "Couldn't apply optimization", {
+      body: String(e),
+      kind: "err",
+    });
   } finally {
     btn.classList.remove("busy");
     bar.classList.remove("indeterminate");
     setTimeout(() => {
       wrap.classList.add("hidden");
       bar.style.width = "0%";
-    }, 700);
+    }, 650);
   }
+}
+
+async function loadOptimizeState() {
+  try {
+    state.optimize = await invoke("get_optimize_state");
+  } catch {
+    state.optimize = { applied: false, tweak_ids: [], applied_at: 0 };
+  }
+  renderOptimizeToggle();
 }
 
 /* ============================================================
@@ -860,35 +1131,7 @@ function updateCleanSelection() {
 }
 
 async function scanJunk() {
-  const btn = $("#scanBtn");
-  const wrap = $("#scanProgress");
-  const bar = $("#scanBar");
-  const label = $("#scanStatus");
-  btn.classList.add("busy");
-  wrap.classList.remove("hidden");
-  label.textContent = "Scanning temp folders and caches…";
-  bar.classList.add("indeterminate");
-  $("#cleanSummary").classList.add("hidden");
-  try {
-    const items = await invoke("scan_junk");
-    state.junk = items;
-    renderCleanList();
-    const total = items.reduce((a, b) => a + b.size_bytes, 0);
-    $("#statJunk").textContent = fmtBytes(total);
-    $("#statJunkSub").textContent = `${items.reduce((a, b) => a + b.file_count, 0)} files found`;
-    label.textContent = `Found ${fmtBytes(total)} of junk`;
-  } catch (e) {
-    toast("Scan failed", { body: String(e), kind: "err" });
-    label.textContent = "Scan failed";
-  } finally {
-    btn.classList.remove("busy");
-    bar.classList.remove("indeterminate");
-    await animateBar(bar, 100, 300);
-    setTimeout(() => {
-      wrap.classList.add("hidden");
-      bar.style.width = "0%";
-    }, 600);
-  }
+  await runScan();
 }
 
 async function cleanSelected() {
@@ -914,6 +1157,7 @@ async function cleanSelected() {
     state.history.cleans = state.history.cleans.slice(0, 20);
     saveJSON("opm-history", state.history);
     renderActivity();
+    renderHistory();
     const summary = $("#cleanSummary");
     summary.textContent = `Freed ${fmtBytes(res.freed_bytes)} — ${res.removed_files} files removed${
       res.skipped ? `, ${res.skipped} locked files skipped` : ""
@@ -930,16 +1174,21 @@ async function cleanSelected() {
 
 function renderHistory() {
   const list = $("#historyList");
-  const cleans = state.history.cleans.slice(0, 8);
-  if (!cleans.length) {
-    list.innerHTML = `<li class="list-empty">No cleanups yet.</li>`;
+  const items = [
+    ...state.history.cleans.map((c) => ({ ...c, kind: "Junk cleanup" })),
+    ...state.history.boosts.map((b) => ({ ...b, kind: "Memory boost" })),
+  ]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 8);
+  if (!items.length) {
+    list.innerHTML = `<li class="list-empty">No cleanups or boosts yet.</li>`;
     return;
   }
-  list.innerHTML = cleans
+  list.innerHTML = items
     .map(
       (c) => `
     <li>
-      <span class="h-when">${esc(timeAgo(c.at))}</span>
+      <span class="h-when">${esc(c.kind)} · ${esc(timeAgo(c.at))}</span>
       <span class="h-amt">${esc(fmtBytes(c.freed))} freed</span>
     </li>`
     )
@@ -1001,9 +1250,13 @@ function renderStartup(items) {
     btn.addEventListener("click", async () => {
       const name = btn.dataset.remove;
       const location = btn.dataset.loc;
-      if (!confirm(`Remove "${name}" from startup?`)) return;
+      if (!(await confirmDialog("Remove from startup?", `"${name}" will no longer launch when you sign in.`))) return;
       try {
         await invoke("remove_startup_item", { location, name });
+        if (name === "Optimakerpro" && state.settings) {
+          state.settings.launchOnStartup = false;
+          syncSettingUI();
+        }
         toast(`${name} removed from startup`, { kind: "good" });
         refreshPerformancePage();
       } catch (e) {
@@ -1027,10 +1280,11 @@ async function boostMemory() {
     state.history.boosts = state.history.boosts.slice(0, 20);
     saveJSON("opm-history", state.history);
     renderActivity();
+    renderHistory();
     $("#boostResult").textContent = res.freed_bytes
-      ? `Freed ${fmtBytes(res.freed_bytes)} by trimming ${res.trimmed_processes} processes.`
+      ? `Returned ${fmtBytes(res.freed_bytes)} of working-set memory from ${res.trimmed_processes} background processes.`
       : res.message;
-    toast(`Freed ${fmtBytes(res.freed_bytes)}`, { kind: "good", body: res.message });
+    toast(`Memory returned: ${fmtBytes(res.freed_bytes)}`, { kind: "good", body: res.message });
     pollStats();
   } catch (e) {
     toast("Boost failed", { body: String(e), kind: "err" });
@@ -1045,19 +1299,22 @@ async function boostMemory() {
    Game Mode
    ============================================================ */
 
-async function refreshGameData() {
+async function refreshGameData(forceRefresh = false) {
   if (state.platform.id !== "windows") return;
   try {
-    const [games, catalog, states, topology] = await Promise.all([
-      invoke("list_games"),
-      invoke("get_tweak_catalog"),
+    const [games, states] = await Promise.all([
+      invoke("list_games", { forceRefresh }),
       invoke("get_tweak_states"),
-      invoke("get_core_topology"),
     ]);
     state.games = games;
-    state.catalog = catalog;
     state.tweakStates = Object.fromEntries(states.map((s) => [s.id, s]));
-    state.topology = topology;
+    if (!state.catalogLoaded) {
+      state.catalog = await invoke("get_tweak_catalog");
+      state.catalogLoaded = true;
+    }
+    if (!state.topology) {
+      state.topology = await invoke("get_core_topology");
+    }
     renderGames();
     renderTweaks();
     updateGameBanner();
@@ -1104,7 +1361,7 @@ function renderGames() {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.remove;
       const game = state.games.find((g) => g.id === id);
-      if (!confirm(`Remove "${game ? game.name : "this game"}" from My Games?`)) return;
+      if (!(await confirmDialog("Remove from My Games?", `"${game ? game.name : "This game"}" and its per-game tweaks will be removed from the list. You can add it again later.`))) return;
       try {
         await invoke("remove_game", { id });
         await refreshGameData();
@@ -1331,7 +1588,8 @@ function openGameTweaks(gameId) {
     try {
       for (const [key, enabled] of Object.entries(pending)) {
         if (t[key] === enabled) continue;
-        await invoke("set_game_tweak", { gameId: gameId, tweak: key, enabled: enabled });
+        const updated = await invoke("set_game_tweak", { gameId: gameId, tweak: key, enabled: enabled });
+        if (updated) game.tweaks = updated;
       }
       closeModal();
       await refreshGameData();
@@ -1370,6 +1628,12 @@ function updateGameBanner() {
   }
 }
 
+function syncModePills() {
+  const mode = state.settings?.gameMode || state.mode || "balanced";
+  state.mode = mode;
+  $$("#modePills .mode-pill").forEach((p) => p.classList.toggle("active", p.dataset.mode === mode));
+}
+
 async function switchMode(mode) {
   const pills = $$("#modePills .mode-pill");
   pills.forEach((p) => p.classList.toggle("active", p.dataset.mode === mode));
@@ -1385,12 +1649,20 @@ async function switchMode(mode) {
       toast("Not applied", { kind: "err", body: failed[0].error });
     }
     state.mode = mode;
+    if (state.settings) {
+      state.settings.gameMode = mode;
+      await persistSettings();
+    }
     renderTweaks();
     if (mode !== "custom") {
-      const activeCount = states.filter((s) => s.active).length;
+      const presetIds = {
+        balanced: ["windows_game_mode", "game_dvr_off"],
+        performance: ["windows_game_mode", "game_dvr_off", "power_plan_high", "startup_delay_off", "background_apps_off"],
+      }[mode] || [];
+      const activeCount = states.filter((s) => presetIds.includes(s.id) && s.active).length;
       toast(`${mode.charAt(0).toUpperCase() + mode.slice(1)} mode`, {
         kind: "good",
-        body: `${activeCount} optimizations active. Advanced tweaks stay opt-in.`,
+        body: `${activeCount} preset optimizations active. Your other tweaks were left as they were.`,
       });
     } else {
       toast("Custom mode", { body: "Toggle the tweaks you want — nothing was changed for you." });
@@ -1437,8 +1709,10 @@ async function checkForUpdates(manual) {
   const btn = $("#checkUpdatesBtn");
   const note = $("#updateNote");
   btn.classList.add("busy");
-  note.textContent = "";
-  if (manual) setUpdateStatus("Checking for updates…");
+  if (manual) {
+    note.textContent = "";
+    setUpdateStatus("Checking for updates…");
+  }
   try {
     const info = await invoke("check_for_updates");
     state.update = { available: info.available, version: info.version, checking: false };
@@ -1456,9 +1730,12 @@ async function checkForUpdates(manual) {
     }
   } catch (e) {
     state.update.checking = false;
-    setUpdateStatus(`Update check failed (v${$("#versionPill").textContent.replace("v", "")}).`, "");
-    note.textContent = String(e);
-    note.className = "update-note muted err";
+    // A quiet background check must not scribble errors into Settings.
+    if (manual) {
+      setUpdateStatus(`Update check failed (v${$("#versionPill").textContent.replace("v", "")}).`, "");
+      note.textContent = String(e);
+      note.className = "update-note muted err";
+    }
   } finally {
     btn.classList.remove("busy");
   }
@@ -1489,17 +1766,12 @@ async function installUpdate() {
       label.textContent = `Downloading… ${fmtBytes(done)} / ${fmtBytes(total)}`;
       await sleep(140);
     }
-    label.textContent = "Downloaded — installing…";
+    label.textContent = "Installing…";
     await sleep(1400);
-    label.textContent = "Installed — restarting Optimakerpro…";
+    label.textContent = "Preview only — no update was installed.";
     $("#checkUpdatesBtn").classList.remove("busy");
-    toast("Update installed", { kind: "good", body: "Optimakerpro v1.0.6 is now the current version." });
-    setUpdateStatus("You're on the latest version (v1.0.6).");
-    $("#versionPill").textContent = "v1.0.6";
-    const about = $("#aboutInfo");
-    if (about) {
-      about.textContent = `Version 1.0.6 · ${platformName(state.platform.id)} (${state.platform.arch})`;
-    }
+    toast("Preview only", { body: "This is the browser preview; the real app downloads, installs and restarts itself." });
+    setUpdateStatus(`You're on the latest version (v${APP_VERSION}).`);
     setTimeout(() => {
       wrap.classList.add("hidden");
       bar.style.width = "0%";
@@ -1509,8 +1781,9 @@ async function installUpdate() {
 
   bar.classList.add("indeterminate");
   try {
+    // Resolves only after download + install; the backend then restarts.
     await invoke("install_update");
-    label.textContent = "Downloaded — installing…";
+    label.textContent = "Installed — restarting Optimakerpro…";
   } catch (e) {
     wrap.classList.add("hidden");
     bar.classList.remove("indeterminate");
@@ -1576,15 +1849,24 @@ function wire() {
   });
 
   $("#cleanupInterval").addEventListener("change", async (e) => {
+    if (!state.settings) return;
+    const previous = state.settings.cleanupIntervalHours;
     state.settings.cleanupIntervalHours = parseInt(e.target.value, 10) || 12;
-    await persistSettings();
-    toast("Cleanup interval saved", { kind: "good" });
+    const saved = await persistSettings();
+    if (saved) {
+      toast("Cleanup interval saved", { kind: "good" });
+    } else {
+      state.settings.cleanupIntervalHours = previous;
+      e.target.value = String(previous);
+    }
   });
 
   $("#silentChip").addEventListener("click", () => toggleSetting("silentMode"));
 
   // Dashboard
-  $("#optimizeBtn").addEventListener("click", optimizeNow);
+  $("#scanDashBtn").addEventListener("click", runScan);
+  $("#optimizeToggleBtn").addEventListener("click", toggleOptimize);
+  $("#findingsCleanupBtn").addEventListener("click", () => setPage("cleanup"));
   $("#gameTileBtn").addEventListener("click", () => setPage("game"));
   $("#retryStatsBtn").addEventListener("click", () => {
     $("#retryStatsBtn").classList.add("hidden");
@@ -1612,6 +1894,7 @@ function wire() {
     $("#tweaksGrid").scrollIntoView({ behavior: "smooth", block: "start" });
   });
   $("#addGameBtn").addEventListener("click", addGame);
+  $("#refreshGamesBtn").addEventListener("click", () => refreshGameData(true));
   $("#boostGameBtn").addEventListener("click", boostGameNow);
   $$("#catTabs .cat-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
@@ -1670,6 +1953,23 @@ function wire() {
       else updateGameBannerFromEvent(null);
     });
     T.event.listen("update-progress", (e) => onUpdateProgress(e.payload || {}));
+    T.event.listen("scan-progress", (e) => {
+      const { index, total, label: cat } = e.payload || {};
+      if (!total) return;
+      const pct = Math.round((index / total) * 100);
+      for (const [barId, labelId] of [["#optimizeBar", "#optimizeStatus"], ["#scanBar", "#scanStatus"]]) {
+        const barEl = $(barId);
+        const labelEl = $(labelId);
+        if (barEl) {
+          barEl.classList.remove("indeterminate");
+          barEl.style.width = `${pct}%`;
+        }
+        if (labelEl && index < total) labelEl.textContent = `Scanning ${cat}… (${index + 1}/${total})`;
+      }
+    });
+    T.event.listen("update-installing", () => {
+      $("#updateProgressLabel").textContent = "Downloaded — installing…";
+    });
     T.event.listen("update-installed", () => {
       $("#updateProgressLabel").textContent = "Installed — restarting Optimakerpro…";
       toast("Update installed", { kind: "good", body: "The app will restart now." });
@@ -1704,7 +2004,7 @@ function updateGameBannerFromEvent(name) {
    Init
    ============================================================ */
 
-const FALLBACK_VERSION = "1.0.7";
+const FALLBACK_VERSION = APP_VERSION;
 
 function platformName(id) {
   return ({ windows: "Windows", macos: "macOS", linux: "Linux" })[id] || "Desktop";
@@ -1819,8 +2119,11 @@ async function init() {
   renderHistory();
   pollStats();
 
-  // Settings load in the background; when they arrive the toggles sync.
+  // Settings + Optimize state load in the background; toggles sync when
+  // they arrive. Neither triggers any scanning.
+  syncSettingUI();
   loadSettings().catch((e) => console.error("settings failed", e));
+  loadOptimizeState().catch((e) => console.error("optimize state failed", e));
 
   try {
     const info = await invoke("get_app_info");
@@ -1832,10 +2135,10 @@ async function init() {
     /* keep the fallback version */
   }
 
-  // Quiet update check shortly after launch.
+  // Quiet update check well after launch, and never in silent mode.
   setTimeout(() => {
-    checkForUpdates(false);
-  }, 4000);
+    if (!state.settings?.silentMode) checkForUpdates(false);
+  }, 30000);
 }
 
 init();

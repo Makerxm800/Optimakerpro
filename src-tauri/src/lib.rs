@@ -1,18 +1,33 @@
 mod boost;
 mod cleaner;
+// Much of Game Mode / Optimize is Windows registry code; on other
+// platforms those helpers are compiled but unused. Windows builds
+// still warn if something is genuinely dead there.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod game_mode;
 mod guard;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod optimize;
 mod runtime;
 mod settings;
 mod startup;
 mod system_info;
 mod updates;
 
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use sysinfo::System;
 
-pub struct SysState {
+pub struct SysInner {
     pub system: Mutex<System>,
+    pub disks: Mutex<Option<(Instant, Vec<system_info::DiskInfo>)>>,
+    pub proc_count: Mutex<Option<(Instant, usize)>>,
+    pub cpu_primed: AtomicBool,
+}
+
+pub struct SysState {
+    pub inner: Arc<SysInner>,
 }
 
 // Commands are defined inside their own modules (settings::, system_info::).
@@ -24,9 +39,14 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(SysState {
-            // The dashboard only needs system metrics. Avoid scanning every
-            // process before the first window appears.
-            system: Mutex::new(System::new()),
+            // No process scan before the first window appears; the first
+            // stats snapshot runs on a background thread.
+            inner: Arc::new(SysInner {
+                system: Mutex::new(System::new()),
+                disks: Mutex::new(None),
+                proc_count: Mutex::new(None),
+                cpu_primed: AtomicBool::new(false),
+            }),
         })
         .invoke_handler(tauri::generate_handler![
             system_info::get_app_info,
@@ -50,6 +70,9 @@ pub fn run() {
             game_mode::get_tweak_states,
             game_mode::set_tweaks,
             game_mode::set_game_mode,
+            optimize::get_optimize_state,
+            optimize::apply_optimization,
+            optimize::reset_optimization,
             updates::check_for_updates,
             updates::install_update,
         ])

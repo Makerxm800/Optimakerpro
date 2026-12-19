@@ -8,7 +8,14 @@ pub struct BoostResult {
 }
 
 #[tauri::command]
-pub fn boost_memory() -> BoostResult {
+pub async fn boost_memory() -> Result<BoostResult, String> {
+    tauri::async_runtime::spawn_blocking(boost_memory_impl)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Synchronous core used by the guard thread's auto-boost.
+pub fn boost_memory_now() -> BoostResult {
     boost_memory_impl()
 }
 
@@ -105,8 +112,18 @@ fn boost_memory_impl() -> BoostResult {
         }
     }
 
-    let sys = sysinfo::System::new_all();
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
     let myself = std::process::id();
+    // Never trim Windows itself or a running game the user is playing —
+    // emptying a game's working set mid-session causes stutter, the exact
+    // opposite of what a boost should do.
+    const PROTECTED: [&str; 12] = [
+        "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+        "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
+        "dwm.exe", "fontdrvhost.exe", "sihost.exe",
+    ];
+    let game_exes = crate::game_mode::known_game_exe_names();
     let mut trimmed = 0u32;
     let mut freed_total = 0i64;
     for (pid, process) in sys.processes() {
@@ -114,6 +131,10 @@ fn boost_memory_impl() -> BoostResult {
             continue;
         }
         if pid.as_u32() == myself {
+            continue;
+        }
+        let name = process.name().to_string_lossy().to_lowercase();
+        if PROTECTED.contains(&name.as_str()) || game_exes.contains(&name) {
             continue;
         }
         if let Some(freed) = win::trim_process(pid.as_u32()) {
@@ -124,7 +145,7 @@ fn boost_memory_impl() -> BoostResult {
     BoostResult {
         trimmed_processes: trimmed,
         freed_bytes: freed_total.max(0) as u64,
-        message: format!("Trimmed the working sets of {} running processes", trimmed),
+        message: format!("Returned working-set memory from {} background processes to standby", trimmed),
     }
 }
 
