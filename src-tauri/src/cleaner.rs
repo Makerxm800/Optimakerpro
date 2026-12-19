@@ -565,13 +565,9 @@ mod tests {
     }
 
     fn make_old(path: &Path) {
-        // Backdate mtime by 2 hours via filetime-free trick: use `touch -d`.
-        let status = std::process::Command::new("touch")
-            .args(["-d", "2 hours ago"])
-            .arg(path)
-            .status()
-            .unwrap();
-        assert!(status.success());
+                // Backdate mtime by 2 hours (portable).
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
     }
 
     #[test]
