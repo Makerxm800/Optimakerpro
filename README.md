@@ -1,9 +1,45 @@
 # Optimakerpro
 
 A fast, lightweight PC optimizer built with **Tauri 2** (Rust + HTML/CSS/JS).
-Small installer, tiny memory footprint, no background bloat.
+Small installer, tiny memory footprint, no background bloat. It opens
+instantly and scans nothing until you ask.
 
-![Optimakerpro icon](ui/logo.png)
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="Optimakerpro dashboard" width="620" />
+</p>
+
+## Scan first, then one toggle
+
+1. **Scan PC** — junk categories and your current optimization states are
+   checked with live progress. Nothing is changed yet.
+2. **Review** — the dashboard lists exactly which optimizations are ready
+   to apply (Safe ones pre-ticked, Advanced ones opt-in) and how much junk
+   was found.
+3. **Optimize** — one press applies the selected optimizations once. Your
+   original settings (including values that didn't exist) are saved first.
+4. **Reset** — the same button restores your original settings exactly and
+   verifies each one. Press Optimize again any time to redo it.
+
+Junk deletion stays separate in Cleanup and is clearly permanent — the
+Optimize toggle never deletes files.
+
+## Screenshots
+
+| Dashboard | Scan results & Optimize |
+| --- | --- |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Scan results](docs/screenshots/scan-optimize.png) |
+
+| Optimization ON — same button resets | Game Mode |
+| --- | --- |
+| ![Optimization on](docs/screenshots/optimize-on.png) | ![Game Mode](docs/screenshots/game-mode.png) |
+
+| Cleanup | Performance |
+| --- | --- |
+| ![Cleanup](docs/screenshots/cleanup.png) | ![Performance](docs/screenshots/performance.png) |
+
+| Settings | |
+| --- | --- |
+| ![Settings](docs/screenshots/settings.png) | |
 
 ## What it does
 
@@ -28,12 +64,21 @@ Small installer, tiny memory footprint, no background bloat.
     background apps disabled.
   - *Privacy & Security:* advertising ID, typing personalisation, tailored
     experiences, diagnostic data policy.
-  - Modes: **Balanced**, **Performance**, **Custom**. Tweak cards show
-    Safe/Advanced badges and restart requirements; admin tweaks ask once
-    through a single UAC prompt and are verified after applying.
-- **Auto Cleanup** — runs the safe sweep on your schedule (2/6/12/24 h).
-- **Auto Memory Boost** — kicks in by itself when memory usage passes 85%.
-- **Silent / Game Mode** — pauses all background activity and notifications.
+  - Modes: **Balanced**, **Performance**, **Custom** (remembered between
+    launches). A preset only turns its own tweaks on — it never switches
+    off optimizations you enabled yourself. Tweak cards show Safe/Advanced
+    badges and restart requirements; admin tweaks ask once through a single
+    UAC prompt and are verified after applying.
+- **Auto Cleanup** (opt-in, off by default) — runs the safe user-level
+  sweep on your schedule (2/6/12/24 h).
+- **Auto Memory Boost** (opt-in, off by default) — kicks in by itself when
+  memory usage passes 85%. Running games and Windows system processes are
+  never trimmed.
+- **Silent Mode** — pauses background activity, stats polling and
+  notifications.
+- **Fast, clean launch** — no process scans, game detection or junk scans
+  at startup. Game detection starts when you open Game Mode; heavy work
+  runs off the UI thread with honest progress.
 - **Startup apps** — view and remove registry startup entries.
 - **In-app updates** — the app checks GitHub releases and installs signed
   updates in one click.
@@ -76,7 +121,9 @@ The backend lives in [`src-tauri/src/`](src-tauri/src).
 ## Releases & auto-updates
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) on tag
-pushes (`optimakerpro-v1.0.6`, ...) or manual dispatch. One release contains:
+pushes (`optimakerpro-v1.1.0`, ...) or manual dispatch. A `Release v…` commit
+on `main` creates the version tag, and the tag push runs the single release
+build. One release contains:
 
 - `Optimakerpro_<version>_x64-setup.exe` (64-bit)
 - `Optimakerpro_<version>_x86-setup.exe` (32-bit)
@@ -105,6 +152,7 @@ npx tauri signer generate -w ~/.tauri/optimakerpro.key --password ""
 
 ```
 ui/                  frontend (index.html, style.css, main.js, logo.png)
+docs/screenshots/    product screenshots used in this README
 src-tauri/
   src/               Rust backend (commands, cleaner, guard, updater glue)
   capabilities/      Tauri permission set
@@ -115,5 +163,4 @@ scripts/             release helper (merges 32-bit entry into latest.json)
 
 ## License
 
-MIT — see the repo settings, or ask the maintainer if you need a different
-arrangement.
+MIT — see [LICENSE](LICENSE).
