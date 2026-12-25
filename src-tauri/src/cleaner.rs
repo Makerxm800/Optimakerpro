@@ -475,8 +475,35 @@ fn item_defs() -> Vec<ItemDef> {
     }
 
     #[cfg(target_os = "macos")]
-    if let Some(home) = dirs::home_dir() {
-        dump_paths.push(home.join("Library").join("Logs").join("DiagnosticReports"));
+    {
+        if let Some(home) = dirs::home_dir() {
+            dump_paths.push(home.join("Library").join("Logs").join("DiagnosticReports"));
+        }
+        // shader_cache and thumbnails are in AUTO_CLEAN_IDS, so macOS
+        // must define them too — listed with an honest unavailable
+        // reason when the folders are absent, exactly like Windows and
+        // Linux — otherwise the category catalog differs per OS.
+        let caches = dirs::home_dir().map(|h| h.join("Library").join("Caches"));
+        let shader_roots = caches
+            .as_ref()
+            .map(|c| vec![c.join("com.apple.metal"), c.join("com.apple.opengl")])
+            .unwrap_or_default();
+        defs.push(def_from_roots(
+            "shader_cache",
+            "Shader cache",
+            "Compiled GPU shader cache that rebuilds itself as needed",
+            shader_roots,
+        ));
+        let thumb_roots = caches
+            .as_ref()
+            .map(|c| vec![c.join("com.apple.QuickLook.thumbnailcache")])
+            .unwrap_or_default();
+        defs.push(def_from_roots(
+            "thumbnails",
+            "Thumbnail cache",
+            "Cached Quick Look image previews for Finder",
+            thumb_roots,
+        ));
     }
 
     let browser = browser_cache_paths();
@@ -1319,6 +1346,12 @@ mod tests {
             "thumbnails",
             "recycle_bin",
         ] {
+            assert!(ids.contains(&expected), "missing {}", expected);
+        }
+        // shader_cache/thumbnails exist on every desktop OS (macOS
+        // included) so AUTO_CLEAN_IDS always resolves.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        for expected in ["shader_cache", "thumbnails"] {
             assert!(ids.contains(&expected), "missing {}", expected);
         }
         // Auto-clean must never include admin/recycle categories.
