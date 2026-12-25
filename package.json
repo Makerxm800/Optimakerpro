@@ -1,7 +1,7 @@
 {
   "name": "optimakerpro",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Optimakerpro \u2014 a fast, lightweight cross-platform system utility",
   "scripts": {
     "tauri": "tauri",

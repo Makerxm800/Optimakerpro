@@ -134,7 +134,7 @@ The backend lives in [`src-tauri/src/`](src-tauri/src).
 ## Releases & auto-updates
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) on tag
-pushes (`optimakerpro-v1.2.0`, ...) or manual dispatch. A `Release v…` commit
+pushes (`optimakerpro-v1.2.1`, ...) or manual dispatch. A `Release v…` commit
 on `main` creates the version tag, and the tag push runs the single release
 build. One release contains:
 

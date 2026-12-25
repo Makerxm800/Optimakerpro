@@ -8,7 +8,7 @@
 
 /* Single source for the version shown in preview/demo strings.
    Keep in sync with package.json, Cargo.toml and tauri.conf.json. */
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 
 const T = (typeof window !== "undefined" && window.__TAURI__) || null;
 // Only treat Tauri as available when the IPC surface is actually present —
@@ -642,11 +642,13 @@ function applySettingsSearch(query) {
 
 async function loadSettings() {
   try {
-    state.settings = await invoke("load_settings");
+    // Bounded: a hung settings read must never leave toggles dead.
+    state.settings = await withTimeout(invoke("load_settings"), 6000);
+    if (!state.settings || typeof state.settings !== "object") throw new Error("bad settings");
   } catch {
     state.settings = { ...demoSettings };
   }
-  syncSettingUI();
+  try { syncSettingUI(); } catch (e) { console.error("syncSettingUI failed", e); }
 }
 
 function persistSettings() {
@@ -738,6 +740,10 @@ function renderStats() {
   $("#statCpuSub").textContent = `${snap.cpu_name} · ${snap.cpu_cores} cores`;
 
   const mainDisk = (snap.disks || []).slice().sort((a, b) => b.total_bytes - a.total_bytes)[0];
+  if (!mainDisk) {
+    $("#statDisk").textContent = "—";
+    $("#statDiskSub").textContent = "Disk info unavailable right now";
+  }
   if (mainDisk) {
     const freePct = Math.round((mainDisk.free_bytes / mainDisk.total_bytes) * 100);
     $("#statDisk").textContent = `${freePct}% free`;
@@ -778,12 +784,20 @@ async function pollStats() {
     return;
   }
   state.statsPolling = true;
+  if (!state.snapshot) {
+    setStatsStatus("Connecting to the system monitor…", false, "checking");
+  }
   try {
-    const snapshot = await withTimeout(invoke("get_system_info"), 10000);
+    const snapshot = await withTimeout(invoke("get_system_info"), 6000);
+    // Partial snapshots are fine: real memory + cores are enough to
+    // render. Disks may be empty and process_count may be 0 when those
+    // slower probes timed out in the backend — shown honestly as —.
     if (!snapshot || !Number.isFinite(snapshot.mem_total_bytes) || snapshot.mem_total_bytes <= 0 ||
-        !Number.isFinite(snapshot.cpu_cores) || snapshot.cpu_cores <= 0 || !Array.isArray(snapshot.disks)) {
+        !Number.isFinite(snapshot.cpu_cores) || snapshot.cpu_cores <= 0) {
       throw new Error("The system monitor returned incomplete data.");
     }
+    if (!Array.isArray(snapshot.disks)) snapshot.disks = [];
+    if (!Number.isFinite(snapshot.process_count)) snapshot.process_count = 0;
     state.snapshot = snapshot;
     state.statsUpdatedAt = Date.now();
     renderStats();
@@ -843,7 +857,7 @@ function renderPerformanceStats() {
   $("#cpuBar").style.width = `${snap.cpu_usage}%`;
   $("#cpuDetail").textContent = snap.cpu_name;
   $("#cpuCores").textContent = snap.cpu_cores;
-  $("#procCount").textContent = snap.process_count;
+  $("#procCount").textContent = snap.process_count > 0 ? snap.process_count : "—";
   $("#uptimeVal").textContent = `${Math.floor(snap.uptime_secs / 3600)}h`;
 }
 
@@ -1253,11 +1267,12 @@ async function toggleOptimize() {
 
 async function loadOptimizeState() {
   try {
-    state.optimize = await invoke("get_optimize_state");
+    state.optimize = await withTimeout(invoke("get_optimize_state"), 6000);
+    if (!state.optimize || typeof state.optimize !== "object") throw new Error("bad state");
   } catch {
     state.optimize = { applied: false, tweak_ids: [], applied_at: 0 };
   }
-  renderOptimizeToggle();
+  try { renderOptimizeToggle(); } catch (e) { console.error("renderOptimizeToggle failed", e); }
 }
 
 /* ============================================================
@@ -2014,7 +2029,7 @@ async function checkForUpdates(manual) {
     setUpdateStatus("Checking for updates…");
   }
   try {
-    const info = await invoke("check_for_updates");
+    const info = await withTimeout(invoke("check_for_updates"), 20000);
     state.update = {
       available: info.available,
       version: info.version,
@@ -2318,12 +2333,12 @@ function wire() {
   $("#checkUpdatesBtn").addEventListener("click", () => checkForUpdates(true));
   $("#installUpdateBtn").addEventListener("click", installUpdate);
 
-  if (isTauri) {
+  if (isTauri && T.event && typeof T.event.listen === "function") {
     T.event.listen("clean-progress", (e) => {
       const { id } = e.payload || {};
       const row = $(`#cleanList .clean-row[data-id="${CSS.escape(id)}"]`);
       if (row) row.querySelector(".clean-state").innerHTML = `<span class="spinner"></span>`;
-    });
+    }).catch(() => {});
     T.event.listen("auto-cleaned", (e) => {
       const { freedBytes, removedFiles } = e.payload || {};
       state.history.cleans.unshift({ at: Date.now(), freed: freedBytes });
@@ -2334,7 +2349,7 @@ function wire() {
         kind: "good",
         body: `${removedFiles} files removed automatically.`,
       });
-    });
+    }).catch(() => {});
     T.event.listen("auto-boost", (e) => {
       const { freedBytes } = e.payload || {};
       state.history.boosts.unshift({ at: Date.now(), freed: freedBytes });
@@ -2345,7 +2360,7 @@ function wire() {
         kind: "good",
         body: "Memory usage was above 85% — working sets trimmed automatically.",
       });
-    });
+    }).catch(() => {});
     T.event.listen("game-detected", (e) => {
       const p = e.payload || {};
       pushActivity({ icon: "warn", title: `${p.name || "A game"} launched`, sub: timeAgo(Date.now()) });
@@ -2357,11 +2372,11 @@ function wire() {
         kind: "good",
         body: "Game Mode is active — your tweaks are applied.",
       });
-    });
+    }).catch(() => {});
     T.event.listen("game-closed", (e) => {
       if (state.page === "game") refreshGameData();
       else updateGameBannerFromEvent(null);
-    });
+    }).catch(() => {});
     T.event.listen("update-progress", (e) => onUpdateProgress(e.payload || {}));
     T.event.listen("scan-progress", (e) => {
       const { index, total, label: cat, files, sizeBytes } = e.payload || {};
@@ -2380,7 +2395,7 @@ function wire() {
             (files ? ` · ${files} files · ${fmtBytes(sizeBytes || 0)} so far` : "");
         }
       }
-    });
+    }).catch(() => {});
     // Categories stream in as they finish — results appear live
     // instead of after the slowest folder.
     T.event.listen("scan-category", (e) => {
@@ -2395,7 +2410,7 @@ function wire() {
       const totals = window.OPMLogic.junkTotals(items);
       $("#statJunk").textContent = fmtBytes(totals.size);
       $("#statJunkSub").textContent = `${totals.files} files found so far…`;
-    });
+    }).catch(() => {});
     T.event.listen("update-installing", () => {
       $("#updateProgressLabel").textContent = "Downloaded — installing…";
     });
@@ -2409,7 +2424,7 @@ function wire() {
       const note = $("#updateNote");
       note.textContent = (e.payload && e.payload.message) || "Update failed.";
       note.className = "update-note muted err";
-    });
+    }).catch(() => {});
   }
 }
 
@@ -2517,48 +2532,52 @@ function applyVersionLabel(version) {
 }
 
 async function init() {
-  // Paint the build immediately. System metrics stay empty until the backend
-  // returns real values; fabricated sample readings can be mistaken for live data.
-  applyVersionLabel(FALLBACK_VERSION);
-  setStatsStatus("Connecting to the system monitor…", false, "checking");
-  if (state.platform.id) applyPlatformInfo({ os: state.platform.id, arch: "" });
-
-  if (!isTauri) {
-    const badge = $("#demoBadge");
-    if (badge) badge.classList.remove("hidden");
-  }
-
-  // Surface unexpected errors as a toast instead of a silently dead UI.
-  window.addEventListener("error", (e) => {
-    toast("Something glitched", { kind: "err", body: String(e.message || e).slice(0, 140) });
+  // Tell the boot guard the main script is alive, then paint status and
+  // start stats polling FIRST — before anything that could throw. Every
+  // step after that is individually guarded so one failure can never
+  // leave the dashboard silently dead.
+  window.__OPM_BOOTED = true;
+  const step = (name, fn) => {
+    try { fn(); } catch (e) { console.error(`${name} failed`, e); }
+  };
+  step("stats status", () =>
+    setStatsStatus("Connecting to the system monitor…", false, "checking"));
+  step("pollStats", () => pollStats());
+  step("version label", () => applyVersionLabel(FALLBACK_VERSION));
+  step("platform", () => {
+    if (state.platform.id) applyPlatformInfo({ os: state.platform.id, arch: "" });
   });
-  window.addEventListener("unhandledrejection", (e) => {
-    toast("Something glitched", { kind: "err", body: String(e.reason || e).slice(0, 140) });
+  step("demo badge", () => {
+    if (!isTauri) $("#demoBadge")?.classList.remove("hidden");
   });
 
-  try {
-    wire();
-  } catch (e) {
-    console.error("wire failed", e);
-  }
+  // Surface unexpected errors visibly — in the stats status area while
+  // the dashboard has no data yet, not only as a toast.
+  const surfaceError = (detail) => {
+    const msg = String(detail || "Unknown error").slice(0, 140);
+    if (!state.snapshot) {
+      setStatsStatus(`Something glitched: ${msg} — tap Try again.`, true, "error");
+      $("#scoreHeadline").textContent = "System stats are unavailable";
+    }
+    step("toast", () => toast("Something glitched", { kind: "err", body: msg }));
+  };
+  window.addEventListener("error", (e) => surfaceError(e.message || e));
+  window.addEventListener("unhandledrejection", (e) => surfaceError(e.reason || e));
 
-  // Stats start polling immediately — no await in front of them, so the
-  // dashboard populates even if settings IPC is slow or unavailable.
-  renderActivity();
-  renderHistory();
-  pollStats();
-
-  // Settings + Optimize state load in the background; toggles sync when
-  // they arrive. Neither triggers any scanning.
-  syncSettingUI();
+  step("wire", () => wire());
+  step("activity", () => renderActivity());
+  step("history", () => renderHistory());
+  step("settings UI", () => syncSettingUI());
   loadSettings().catch((e) => console.error("settings failed", e));
   loadOptimizeState().catch((e) => console.error("optimize state failed", e));
 
   try {
-    const info = await invoke("get_app_info");
+    const info = await withTimeout(invoke("get_app_info"), 6000);
     if (info) {
-      applyPlatformInfo(info);
-      applyVersionLabel(info.version || FALLBACK_VERSION, info);
+      step("app info", () => {
+        applyPlatformInfo(info);
+        applyVersionLabel(info.version || FALLBACK_VERSION, info);
+      });
     }
   } catch {
     /* keep the fallback version */
@@ -2566,7 +2585,9 @@ async function init() {
 
   // Quiet update check well after launch, and never in silent mode.
   setTimeout(() => {
-    if (!state.settings?.silentMode) checkForUpdates(false);
+    if (!state.settings?.silentMode) {
+      checkForUpdates(false).catch((e) => console.error("update check failed", e));
+    }
   }, 30000);
 }
 
