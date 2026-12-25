@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Optimakerpro</title>
-  <link rel="stylesheet" href="style.css?v=14" />
+  <link rel="stylesheet" href="style.css?v=16" />
   <link rel="icon" href="logo.png" />
 </head>
 <body>
@@ -37,10 +37,6 @@
           <svg viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></svg>
           <span>Game Mode</span>
         </button>
-        <button class="nav-item" data-page="settings">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.25a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5Z"/><path d="m19.4 15 .1.1a1.7 1.7 0 1 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 1 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 1 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V4a1.7 1.7 0 1 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 1 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z"/></svg>
-          <span>Settings</span>
-        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -58,6 +54,9 @@
           <button class="chip" id="silentChip" title="Pauses auto-actions and notifications">
             <svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
             <span>Silent mode</span>
+          </button>
+          <button class="gear-btn" id="settingsGearBtn" type="button" aria-label="Open settings" title="Settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
         </div>
       </header>
@@ -95,6 +94,7 @@
                     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                     Scan PC
                   </button>
+                  <button class="btn btn-lg hidden" id="cancelScanBtn" type="button">Cancel scan</button>
                   <button class="btn btn-primary btn-lg optimize-toggle" id="optimizeToggleBtn" disabled aria-pressed="false">
                     <svg viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
                     <span id="optimizeToggleLabel">Optimize</span>
@@ -157,8 +157,18 @@
               <p class="muted" id="findingsJunkText"></p>
               <button class="btn btn-sm" id="findingsCleanupBtn">Review in Cleanup</button>
             </div>
+            <div class="scan-errors hidden" id="scanErrors" role="alert"></div>
             <h4 class="findings-sub" id="findingsOptTitle">Optimizations ready to apply</h4>
             <ul class="opt-list" id="optList"></ul>
+            <label class="restore-row" id="restoreRow">
+              <input type="checkbox" id="restorePointCheck" />
+              <span><strong>Create a system restore point first</strong> <span class="muted">(recommended · Windows asks for admin permission; needs System Protection on)</span></span>
+            </label>
+            <div class="report-actions">
+              <button class="btn btn-sm" id="copyReportBtn" type="button">Copy scan report</button>
+              <button class="btn btn-sm" id="saveReportBtn" type="button">Save report to Documents</button>
+              <span class="muted">Send this if something still doesn't work — it lists every category and error.</span>
+            </div>
             <p class="findings-note" id="findingsNote">Your current settings are saved before anything changes. Reset restores them exactly. Junk deletion is separate and permanent — the Optimize toggle never deletes files.</p>
           </div>
 
@@ -211,18 +221,33 @@
           <div class="card toolbar-card">
             <div class="toolbar-text">
               <h2>Junk cleanup</h2>
-              <p class="muted">Scans temp folders and caches. Only files older than an hour are touched, and locked files are skipped automatically. Deleting junk is permanent — it is separate from the Optimize toggle.</p>
+              <p class="muted">Scans temp folders, caches, error reports, logs and the Recycle Bin. Only files older than an hour are touched — newer files are counted and shown separately. Locked files are skipped and reported. Deleting junk is permanent — it is separate from the Optimize toggle.</p>
             </div>
             <div class="toolbar-actions">
               <button class="btn" id="scanBtn">
                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 Scan
               </button>
+              <button class="btn hidden" id="cancelCleanBtn" type="button">Cancel</button>
               <button class="btn btn-primary" id="cleanBtn" disabled>
                 <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                 Clean selected
               </button>
             </div>
+          </div>
+
+          <div class="card tools-card">
+            <div class="tools-head">
+              <h3>Tools</h3>
+              <span class="muted">Real Windows tools — each one reports exactly what happened.</span>
+            </div>
+            <div class="tools-grid">
+              <button class="btn tool-btn" id="toolRestoreBtn" type="button">Create restore point</button>
+              <button class="btn tool-btn" id="toolFlushDnsBtn" type="button">Flush DNS cache</button>
+              <button class="btn tool-btn" id="toolRecycleBtn" type="button">Empty Recycle Bin</button>
+              <button class="btn tool-btn" id="toolStorageBtn" type="button">Open Windows Storage settings</button>
+            </div>
+            <p class="result-line" id="toolResult" role="status" aria-live="polite"></p>
           </div>
 
           <div class="card mini-progress-card hidden" id="scanProgress">
@@ -284,7 +309,7 @@
 
           <h3 class="section-title">Startup apps</h3>
           <div class="card">
-            <p class="muted card-hint">Apps that launch automatically when you sign in (Windows registry).</p>
+            <p class="muted card-hint">Apps that launch automatically when you sign in. Toggle one off to stop it launching — like Task Manager, nothing is deleted. Remove deletes the entry.</p>
             <ul class="startup-list" id="startupList">
               <li class="list-empty">Loading…</li>
             </ul>
@@ -452,7 +477,7 @@
                     </button>
                     <button class="btn btn-primary hidden" id="installUpdateBtn">
                       <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-                      Download &amp; install
+                      Download update
                     </button>
                   </div>
                   <p class="update-note muted" id="updateNote"></p>
@@ -475,6 +500,7 @@
   </div>
 
   <div class="toasts" id="toasts"></div>
-  <script src="main.js?v=14"></script>
+  <script src="logic.js?v=16"></script>
+  <script src="main.js?v=16"></script>
 </body>
 </html>
