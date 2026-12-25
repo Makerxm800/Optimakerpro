@@ -4,11 +4,22 @@
    Falls back to demo data when opened outside Tauri (preview mode).
    ============================================================ */
 
+/* Wrapped in an IIFE with a re-entry guard: on some Windows installs
+   this script executes twice in the same realm, and top-level const
+   declarations (isTauri, ...) then throw "already been declared",
+   killing startup. Second execution is now a harmless no-op. */
+(function () {
+  "use strict";
+  if (typeof window !== "undefined") {
+    if (window.__OPM_MAIN_STARTED) return;
+    window.__OPM_MAIN_STARTED = true;
+  }
+
 "use strict";
 
 /* Single source for the version shown in preview/demo strings.
    Keep in sync with package.json, Cargo.toml and tauri.conf.json. */
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.2.2";
 
 const T = (typeof window !== "undefined" && window.__TAURI__) || null;
 // Only treat Tauri as available when the IPC surface is actually present —
@@ -2592,3 +2603,4 @@ async function init() {
 }
 
 init();
+})();
