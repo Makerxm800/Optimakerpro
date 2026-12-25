@@ -19,7 +19,7 @@ jobs:
             extra_target: i686-pc-windows-msvc
           - os: ubuntu-24.04
             extra_target: ""
-          - os: macos-latest
+          - os: macos-15
             extra_target: ""
 
     runs-on: ${{ matrix.os }}
@@ -45,7 +45,10 @@ jobs:
 
       - name: Frontend syntax check
         shell: bash
-        run: node --check ui/main.js
+        run: |
+          node --check ui/main.js
+          node --check ui/logic.js
+          node --test tests/logic.test.mjs
 
       - name: cargo check
         working-directory: src-tauri

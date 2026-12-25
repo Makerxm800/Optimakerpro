@@ -51,7 +51,7 @@ jobs:
           - platform: ubuntu-24.04
             args: --bundles deb,appimage
             rust_targets: ""
-          - platform: macos-latest
+          - platform: macos-15
             args: --target aarch64-apple-darwin --bundles dmg
             rust_targets: aarch64-apple-darwin
 
@@ -108,7 +108,7 @@ jobs:
         with:
           tagName: optimakerpro-v__VERSION__
           releaseName: Optimakerpro v__VERSION__
-          releaseBody: "Installers for Windows (32-bit & 64-bit), macOS (Apple Silicon) and Linux. Optimakerpro checks this release for updates automatically."
+          releaseBody: "Installers for Windows (32-bit & 64-bit), macOS (Apple Silicon) and Linux. Scan first, one Optimize/Reset toggle, bounded cancellable cleanup with per-category results, startup toggles, restore point and DNS tools, and an honest update check against GitHub releases."
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
