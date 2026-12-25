@@ -10,8 +10,10 @@ instantly and scans nothing until you ask.
 
 ## Scan first, then one toggle
 
-1. **Scan PC** — junk categories and your current optimization states are
-   checked with live progress. Nothing is changed yet.
+1. **Scan PC** — junk categories stream in as they finish, with real file
+   counts, a Cancel button, and per-category errors. Junk, the tweak
+   catalog and tweak states are independent: one part failing never
+   blocks the others or hides their results. Nothing is changed yet.
 2. **Review** — the dashboard lists exactly which optimizations are ready
    to apply (Safe ones pre-ticked, Advanced ones opt-in) and how much junk
    was found.
@@ -37,16 +39,24 @@ Optimize toggle never deletes files.
 | --- | --- |
 | ![Cleanup](docs/screenshots/cleanup.png) | ![Performance](docs/screenshots/performance.png) |
 
-| Settings | |
+| Settings (gear popup) | Cleanup categories |
 | --- | --- |
-| ![Settings](docs/screenshots/settings.png) | |
+| ![Settings](docs/screenshots/settings.png) | ![Tools](docs/screenshots/tools.png) |
 
 ## What it does
 
 - **Junk cleanup** — scans user/system temp folders, Windows Update leftovers,
-  browser caches, shader caches, thumbnail caches and crash dumps, then removes
-  what you select. Only files older than an hour are touched; locked files are
-  skipped automatically.
+  Delivery Optimization cache, Windows Error Reporting, old Windows logs,
+  browser caches, shader/DirectX caches, thumbnail caches, crash/memory dumps
+  and the Recycle Bin, then removes what you select. Only files older than an
+  hour are touched — newer files are counted and shown separately instead of
+  being hidden. Locked/unreadable files and missing folders are reported per
+  category, scans are bounded and cancellable, and no category silently
+  disappears. No registry "cleaning" or other snake oil.
+- **Tools** — create a system restore point (offered before Optimize), flush
+  the DNS cache, empty the Recycle Bin, open Windows Storage settings, and
+  copy/save a plain-text scan + diagnostics report to send if something
+  still doesn't work.
 - **Memory boost (Windows only)** — trims the working sets of memory-hungry
   processes to push reclaimable pages back to the system. This control is
   disabled on macOS and Linux because this implementation uses Windows APIs.
@@ -79,9 +89,12 @@ Optimize toggle never deletes files.
 - **Fast, clean launch** — no process scans, game detection or junk scans
   at startup. Game detection starts when you open Game Mode; heavy work
   runs off the UI thread with honest progress.
-- **Startup apps** — view and remove registry startup entries.
-- **In-app updates** — the app checks GitHub releases and installs signed
-  updates in one click.
+- **Startup apps** — view registry and Startup-folder entries, toggle them
+  on/off like Task Manager (nothing deleted), or remove them with confirm.
+- **Updates** — checks the signed update feed when one is published; when
+  it isn't, it checks the real latest GitHub release and opens the download
+  page instead of claiming you're up to date. It never reports a fake
+  "latest version".
 
 Everything runs locally. No accounts, no telemetry, no paid unlocks.
 
@@ -121,15 +134,17 @@ The backend lives in [`src-tauri/src/`](src-tauri/src).
 ## Releases & auto-updates
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) on tag
-pushes (`optimakerpro-v1.1.0`, ...) or manual dispatch. A `Release v…` commit
+pushes (`optimakerpro-v1.2.0`, ...) or manual dispatch. A `Release v…` commit
 on `main` creates the version tag, and the tag push runs the single release
 build. One release contains:
 
 - `Optimakerpro_<version>_x64-setup.exe` (64-bit)
 - `Optimakerpro_<version>_x86-setup.exe` (32-bit)
 - macOS DMG, Linux deb/AppImage
-- `latest.json` — the update manifest (both Windows entries merged, signatures
-  from the build)
+- `latest.json` — the signed update manifest (both Windows entries merged),
+  only when the signing secrets below are set; without them the release
+  still builds plain installers and the app falls back to the GitHub
+  releases check + download page
 
 The app points at
 `https://github.com/Makerxm800/Optimakerpro/releases/latest/download/latest.json`.

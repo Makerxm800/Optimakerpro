@@ -1,10 +1,16 @@
 name: Checks
 
 on:
+  # main only: "**" made every PR branch run twice (push + pull_request),
+  # doubling competition for scarce macOS runners.
   push:
-    branches: ["**"]
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,10 +25,11 @@ jobs:
             extra_target: i686-pc-windows-msvc
           - os: ubuntu-24.04
             extra_target: ""
-          - os: macos-latest
+          - os: macos-15
             extra_target: ""
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -34,6 +41,8 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        # A cache-service error (seen: HTTP 400) must never fail the job.
+        continue-on-error: true
         with:
           workspaces: src-tauri
 
@@ -45,7 +54,10 @@ jobs:
 
       - name: Frontend syntax check
         shell: bash
-        run: node --check ui/main.js
+        run: |
+          node --check ui/main.js
+          node --check ui/logic.js
+          node --test tests/logic.test.mjs
 
       - name: cargo check
         working-directory: src-tauri

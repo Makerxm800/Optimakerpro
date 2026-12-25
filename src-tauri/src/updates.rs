@@ -2,7 +2,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct UpdateInfo {
     pub current_version: String,
     pub available: bool,
@@ -10,63 +10,181 @@ pub struct UpdateInfo {
     pub notes: Option<String>,
     pub download_size: u64,
     pub message: Option<String>,
+    /// True only when the signed in-app updater can actually install.
+    /// When the signing secret/feed is missing this is false and the UI
+    /// offers the download page instead of a dead Install button.
+    pub installable: bool,
+    /// "signed" | "github" | "none"
+    pub source: String,
+    pub download_url: Option<String>,
 }
 
-fn up_to_date(app: &AppHandle, message: &str) -> UpdateInfo {
+fn base(app: &AppHandle) -> UpdateInfo {
     UpdateInfo {
         current_version: app.package_info().version.to_string(),
         available: false,
         version: None,
         notes: None,
         download_size: 0,
-        message: Some(message.to_string()),
+        message: None,
+        installable: false,
+        source: "none".to_string(),
+        download_url: Some(crate::tools::DOWNLOAD_PAGE.to_string()),
     }
+}
+
+/// Compare dotted numeric versions ("1.2.0" vs "v1.10.0"). Pure logic.
+pub fn version_is_newer(candidate: &str, current: &str) -> bool {
+    fn parts(v: &str) -> Vec<u64> {
+        v.trim()
+            .trim_start_matches('v')
+            .split(['.', '-'])
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+    let (a, b) = (parts(candidate), parts(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// Extract the version from a release tag like "optimakerpro-v1.2.0".
+pub fn version_from_tag(tag: &str) -> Option<String> {
+    let v = tag.rsplit('v').next()?.trim();
+    if v.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        && v.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        Some(v.to_string())
+    } else {
+        None
+    }
+}
+
+/// Fallback check against the public GitHub releases API using the
+/// system curl (present on Windows 10+, macOS and most Linux). This is
+/// what keeps "Check for updates" honest when no signed update feed
+/// (latest.json) has been published: it reports the real latest
+/// release and sends the user to the download page.
+fn github_latest() -> Result<(String, String, Option<String>), String> {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args([
+        "-sL",
+        "--max-time",
+        "15",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "User-Agent: Optimakerpro",
+        "https://api.github.com/repos/Makerxm800/Optimakerpro/releases/latest",
+    ]);
+    let (ok, out) = crate::tools::run_with_timeout(cmd, std::time::Duration::from_secs(20))?;
+    if !ok || out.is_empty() {
+        return Err("Could not reach GitHub to check for updates.".to_string());
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&out).map_err(|_| "GitHub returned an unreadable response.".to_string())?;
+    let tag = v
+        .get("tag_name")
+        .and_then(|t| t.as_str())
+        .ok_or("No published release found on GitHub yet.")?;
+    let version = version_from_tag(tag)
+        .ok_or_else(|| format!("Could not read a version from release tag {tag}."))?;
+    let url = v
+        .get("html_url")
+        .and_then(|u| u.as_str())
+        .unwrap_or(crate::tools::DOWNLOAD_PAGE)
+        .to_string();
+    let notes = v
+        .get("body")
+        .and_then(|b| b.as_str())
+        .map(|b| b.chars().take(2000).collect());
+    Ok((version, url, notes))
 }
 
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    match updater.check().await {
-        Ok(Some(update)) => Ok(UpdateInfo {
-            current_version: app.package_info().version.to_string(),
-            available: true,
-            version: Some(update.version.clone()),
-            notes: update.body.clone(),
-            // The plugin exposes no total up front; the real total arrives with
-            // the first update-progress event (content_length in the callback).
-            download_size: 0,
-            message: None,
-        }),
-        Ok(None) => Ok(up_to_date(&app, "You're on the latest version.")),
-        Err(e) => {
-            let text = e.to_string().to_lowercase();
-            if text.contains("404")
-                || text.contains("not found")
-                || text.contains("no release")
-                || text.contains("release not")
-            {
-                Ok(up_to_date(
-                    &app,
-                    "No update feed published yet — you're on the latest build.",
-                ))
-            } else {
-                Err(e.to_string())
+    // 1) Signed in-app updater, when a feed actually exists.
+    let signed_error: String;
+    match app.updater() {
+        Ok(updater) => match updater.check().await {
+            Ok(Some(update)) => {
+                let mut info = base(&app);
+                info.available = true;
+                info.version = Some(update.version.clone());
+                info.notes = update.body.clone();
+                info.installable = true;
+                info.source = "signed".to_string();
+                info.message = Some(
+                    "Signed update ready — it downloads and installs in the app.".to_string(),
+                );
+                return Ok(info);
             }
+            Ok(None) => {
+                // The feed answered and says current: trust it.
+                let mut info = base(&app);
+                info.source = "signed".to_string();
+                info.message = Some("You're on the latest version.".to_string());
+                return Ok(info);
+            }
+            Err(e) => signed_error = e.to_string(),
+        },
+        Err(e) => signed_error = e.to_string(),
+    }
+
+    // 2) No signed feed (the known missing-secret gap) or it failed:
+    //    check the real latest GitHub release instead of claiming
+    //    "latest version" — that claim used to be made on a 404.
+    let current = app.package_info().version.to_string();
+    let fallback = tauri::async_runtime::spawn_blocking(github_latest)
+        .await
+        .map_err(|e| e.to_string())?;
+    match fallback {
+        Ok((version, url, notes)) => {
+            let mut info = base(&app);
+            info.source = "github".to_string();
+            info.download_url = Some(url);
+            info.notes = notes;
+            if version_is_newer(&version, &current) {
+                info.available = true;
+                info.version = Some(version);
+                info.installable = false;
+                info.message = Some(
+                    "A newer version is on GitHub. In-app install isn't available for it yet — download it from the releases page."
+                        .to_string(),
+                );
+            } else {
+                info.message = Some(format!(
+                    "You're on the latest version (v{current}, checked against GitHub releases)."
+                ));
+            }
+            Ok(info)
         }
+        Err(github_error) => Err(format!(
+            "Update check failed. Signed feed: {signed_error} GitHub check: {github_error}"
+        )),
     }
 }
 
 /// Downloads, installs, then actually restarts the app. The command only
 /// resolves after the install finished (on Windows the installer may close
-/// the app itself first) — it never claims success early.
+/// the app itself first) — it never claims success early. When no signed
+/// update exists it errors honestly so the UI can offer the download page.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let update = updater
         .check()
         .await
-        .map_err(|e| e.to_string())?
-        .ok_or("No update available")?;
+        .map_err(|e| {
+            format!(
+                "No signed in-app update is available ({e}). Use the download page instead."
+            )
+        })?
+        .ok_or("No signed in-app update is available — use the download page instead.")?;
 
     let mut downloaded: u64 = 0;
     let progress_app = app.clone();
@@ -100,4 +218,29 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
 async fn tokio_sleep(d: std::time::Duration) {
     // Avoid a tokio dependency just for sleeping: park on a blocking thread.
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_comparison() {
+        assert!(version_is_newer("1.2.0", "1.1.0"));
+        assert!(version_is_newer("v1.10.0", "1.9.9"));
+        assert!(version_is_newer("2.0.0", "1.99.99"));
+        assert!(!version_is_newer("1.1.0", "1.1.0"));
+        assert!(!version_is_newer("1.0.9", "1.1.0"));
+        assert!(!version_is_newer("1.2", "1.2.0"));
+    }
+
+    #[test]
+    fn tag_version_extraction() {
+        assert_eq!(
+            version_from_tag("optimakerpro-v1.2.0").as_deref(),
+            Some("1.2.0")
+        );
+        assert_eq!(version_from_tag("v0.9.1").as_deref(), Some("0.9.1"));
+        assert_eq!(version_from_tag("nightly"), None);
+    }
 }

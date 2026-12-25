@@ -499,14 +499,28 @@ fn find_main_exe(dir: &PathBuf) -> Option<PathBuf> {
 }
 
 fn scan_dir(dir: &PathBuf, depth: usize, folder: &str, best: &mut Option<(u64, PathBuf)>) {
+    scan_dir_budget(dir, depth, folder, best, &mut 20_000u64);
+}
+
+fn scan_dir_budget(
+    dir: &PathBuf,
+    depth: usize,
+    folder: &str,
+    best: &mut Option<(u64, PathBuf)>,
+    budget: &mut u64,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if *budget == 0 {
+            return; // pathological install folder: stop, keep best-so-far
+        }
+        *budget -= 1;
         let path = entry.path();
         if path.is_dir() {
             if depth < 2 {
-                scan_dir(&path, depth + 1, folder, best);
+                scan_dir_budget(&path, depth + 1, folder, best, budget);
             }
         } else {
             consider_exe(&path, folder, best);
@@ -1409,16 +1423,19 @@ pub fn write_hkcu_value(path: &str, name: &str, value: &Option<RegVal>) -> Resul
 #[cfg(windows)]
 fn run_powercfg(args: &str) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new("powercfg.exe")
-        .raw_arg(args)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return Err(if !err.is_empty() { err } else { stdout });
+    let mut cmd = std::process::Command::new("powercfg.exe");
+    cmd.raw_arg(args);
+    // Bounded: a hung powercfg must not hang Scan PC / tweak states.
+    let (ok, out) =
+        crate::tools::run_with_timeout(cmd, std::time::Duration::from_secs(10))?;
+    if !ok {
+        return Err(if out.is_empty() {
+            "powercfg failed".to_string()
+        } else {
+            out
+        });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    Ok(out)
 }
 
 pub const HIGH_PERF_GUID: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
@@ -1541,15 +1558,18 @@ pub fn import_elevated(script: &RegScript) -> Result<(), String> {
         "Start-Process reg -ArgumentList 'import \"{}\"' -Verb RunAs -Wait",
         path.display().to_string().replace('\'', "''")
     );
-    let status = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_command])
-        .status()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_command]);
+    // The user may take a while on the UAC prompt, but not forever.
+    let result = crate::tools::run_with_timeout(cmd, std::time::Duration::from_secs(180));
     let _ = std::fs::remove_file(&path);
-    if !status.success() {
-        return Err("Windows declined the elevation request".to_string());
+    match result {
+        Ok((true, _)) => Ok(()),
+        Ok((false, _)) => Err(
+            "Windows declined the elevation request (UAC was cancelled or denied)".to_string(),
+        ),
+        Err(e) => Err(e),
     }
-    Ok(())
 }
 
 // ------------------------------------------------------------
@@ -1664,19 +1684,25 @@ pub(crate) fn tweak_active(id: &str) -> bool {
                     .unwrap_or(false)
         }
         "nagle_off" => {
+            // Active only when EVERY interface has both values — "any"
+            // used to report success after a partial apply.
             if let Ok(interfaces) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
                 r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces",
                 KEY_READ,
             ) {
-                for sub in interfaces.enum_keys().flatten() {
-                    if let Ok(key) = interfaces.open_subkey_with_flags(&sub, KEY_READ) {
-                        if let Ok(v) = key.get_value::<u32, _>("TCPNoDelay") {
-                            if v == 1 {
-                                return true;
-                            }
-                        }
-                    }
+                let subs: Vec<String> = interfaces.enum_keys().flatten().collect();
+                if subs.is_empty() {
+                    return false;
                 }
+                return subs.iter().all(|sub| {
+                    interfaces
+                        .open_subkey_with_flags(sub, KEY_READ)
+                        .map(|key| {
+                            key.get_value::<u32, _>("TCPNoDelay").ok() == Some(1)
+                                && key.get_value::<u32, _>("TcpAckFrequency").ok() == Some(1)
+                        })
+                        .unwrap_or(false)
+                });
             }
             false
         }
@@ -1746,52 +1772,79 @@ pub async fn set_tweaks(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakStat
 pub(crate) fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<TweakState>, String> {
     let defs = catalog();
     let mut script = RegScript::default();
+    // Per-tweak failures are collected, never abort the batch: one
+    // failing tweak (e.g. the power plan on a Modern Standby laptop)
+    // used to make the whole Optimize press report total failure even
+    // though the other tweaks had already been written.
+    let mut errors: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut admin_ids: Vec<String> = Vec::new();
 
     for id in &ids {
         let Some(def) = defs.iter().find(|d| d.id == *id) else {
+            errors.insert(id.clone(), format!("Unknown tweak: {id}"));
             continue;
         };
-        if def.needs_admin {
-            apply_one(id, enabled, &mut script)?;
+        let result = if def.needs_admin {
+            admin_ids.push(id.clone());
+            apply_one(id, enabled, &mut script)
         } else {
             let mut scratch = RegScript::default();
-            apply_one(id, enabled, &mut scratch)?;
+            apply_one(id, enabled, &mut scratch)
+        };
+        if let Err(e) = result {
+            errors.insert(id.clone(), e);
         }
     }
 
     if !script.is_empty() {
-        import_elevated(&script)?;
-    }
-
-    // Verify by reading the values back. Direct writes are instant; only
-    // the elevated import can lag, so retries are short and bounded.
-    let mut states = Vec::new();
-    for id in &ids {
-        if !defs.iter().any(|d| d.id == *id) {
-            continue;
-        }
-        let mut active = tweak_active(id);
-        if active != enabled {
-            for _ in 0..4 {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                active = tweak_active(id);
-                if active == enabled {
-                    break;
-                }
+        if let Err(e) = import_elevated(&script) {
+            for id in &admin_ids {
+                errors.entry(id.clone()).or_insert_with(|| e.clone());
             }
         }
-        states.push(TweakState {
+    }
+
+    // Verify by reading the values back. Direct writes are instant; the
+    // elevated import can lag a beat, so re-check mismatches once after
+    // a short pause instead of sleeping per tweak (which could stack
+    // to many seconds and look like a hang).
+    let mut states: Vec<TweakState> = ids
+        .iter()
+        .filter(|id| defs.iter().any(|d| d.id == *id))
+        .map(|id| TweakState {
             id: id.clone(),
-            active,
-            error: if active != enabled {
-                Some(
-                    "Windows didn't apply it — UAC was declined or the value is managed by policy"
-                        .to_string(),
-                )
-            } else {
-                None
-            },
-        });
+            active: tweak_active(id),
+            error: errors.get(id).cloned(),
+        })
+        .collect();
+    if states
+        .iter()
+        .any(|st| st.error.is_none() && st.active != enabled)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        for st in states.iter_mut() {
+            if st.error.is_none() && st.active != enabled {
+                st.active = tweak_active(&st.id);
+            }
+        }
+    }
+    for st in states.iter_mut() {
+        if st.error.is_none() && st.active != enabled {
+            st.error = Some(
+                "Windows didn't apply it \u{2014} UAC was declined or the value is managed by policy"
+                    .to_string(),
+            );
+        }
+    }
+    // Unknown ids still get a reported state instead of vanishing.
+    for id in &ids {
+        if !defs.iter().any(|d| d.id == *id) {
+            states.push(TweakState {
+                id: id.clone(),
+                active: false,
+                error: errors.get(id).cloned(),
+            });
+        }
     }
     Ok(states)
 }

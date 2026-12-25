@@ -8,7 +8,7 @@
 
 /* Single source for the version shown in preview/demo strings.
    Keep in sync with package.json, Cargo.toml and tauri.conf.json. */
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 
 const T = (typeof window !== "undefined" && window.__TAURI__) || null;
 // Only treat Tauri as available when the IPC surface is actually present —
@@ -26,7 +26,10 @@ const state = {
   snapshot: null,
   junk: null,
   page: "dashboard",
-  update: { available: false, version: null, checking: false },
+  update: { available: false, version: null, checking: false, installable: false, source: "none", downloadUrl: null },
+  scanErrors: [],
+  scanCancelled: false,
+  cleaning: false,
   activity: [],
   history: loadJSON("opm-history", { cleans: [], boosts: [] }),
   // Game mode
@@ -419,31 +422,54 @@ async function demoInvoke(cmd, args = {}) {
         { name: "spotify.exe", memory_bytes: 180_000_000 },
       ];
     case "scan_junk":
-      return [
+      return { cancelled: false, items: [
         { id: "user_temp", label: "Temporary files", description: "Leftovers from apps and installers in your user temp folder", size_bytes: 1_930_000_000, file_count: 4812 },
         { id: "windows_temp", label: "Windows temp", description: "System temp files that are safe to remove", size_bytes: 240_000_000, file_count: 310 },
         { id: "update_cache", label: "Windows Update leftovers", description: "Old downloaded update packages", size_bytes: 780_000_000, file_count: 96 },
         { id: "browser_cache", label: "Browser caches", description: "Cached pages and images from Chrome, Edge and Firefox", size_bytes: 1_120_000_000, file_count: 9200 },
-        { id: "shader_cache", label: "Shader cache", description: "Compiled GPU shader cache that rebuilds itself as needed", size_bytes: 90_000_000, file_count: 88 },
+        { id: "shader_cache", label: "Shader & DirectX cache", description: "Compiled GPU/DirectX shader caches that rebuild themselves as needed", size_bytes: 90_000_000, file_count: 88 },
         { id: "thumbnails", label: "Thumbnail cache", description: "Cached image previews for File Explorer", size_bytes: 30_000_000, file_count: 12 },
-        { id: "crash_dumps", label: "Crash dumps", description: "Dumps collected when apps or Windows crashed", size_bytes: 0, file_count: 0 },
-      ];
+        { id: "delivery_optimization", label: "Delivery Optimization cache", description: "Update files Windows keeps to share with other PCs on your network", size_bytes: 410_000_000, file_count: 64, recent_bytes: 12_000_000, recent_count: 3 },
+        { id: "error_reports", label: "Windows Error Reporting", description: "Crash reports Windows queued or archived after apps failed", size_bytes: 18_000_000, file_count: 41 },
+        { id: "windows_logs", label: "Old Windows logs", description: "Setup and servicing log files older than an hour (may need admin)", size_bytes: 96_000_000, file_count: 210 },
+        { id: "recycle_bin", label: "Recycle Bin", description: "Everything currently in the Recycle Bin. Emptying it is permanent.", size_bytes: 640_000_000, file_count: 128 },
+        { id: "crash_dumps", label: "Crash dumps & memory dumps", description: "Dumps collected when apps or Windows crashed", size_bytes: 0, file_count: 0, error: "Folder not found on this PC — nothing to scan." },
+      ].map((i) => ({ recent_bytes: 0, recent_count: 0, unreadable: 0, truncated: false, error: null, ...i })) };
     case "clean_junk": {
       const ids = args.ids || [];
       for (let i = 0; i < ids.length; i++) await sleep(350);
-      const total = (state.junk || []).filter((i) => ids.includes(i.id)).reduce((a, b) => a + b.size_bytes, 0);
-      return { freed_bytes: total, removed_files: 4210, skipped: 2 };
+      const chosen = (state.junk || []).filter((i) => ids.includes(i.id));
+      const total = chosen.reduce((a, b) => a + b.size_bytes, 0);
+      return {
+        freed_bytes: total, removed_files: chosen.reduce((a, b) => a + b.file_count, 0), skipped: 2, cancelled: false,
+        categories: chosen.map((i) => ({ id: i.id, freed_bytes: i.size_bytes, removed_files: i.file_count, skipped: 0, error: null })),
+      };
     }
     case "boost_memory":
       return { trimmed_processes: 9, freed_bytes: 742_000_000, message: "Trimmed 9 processes" };
     case "list_startup":
       return [
-        { location: "HKCU", name: "OneDrive", command: 'C:\\Users\\you\\AppData\\OneDrive.exe /background' },
-        { location: "HKCU", name: "Discord", command: 'C:\\Users\\you\\AppData\\Discord.exe' },
-        { location: "HKLM", name: "SecurityHealth", command: 'C:\\Windows\\System32\\SecurityHealthSystray.exe' },
+        { location: "HKCU", name: "OneDrive", command: 'C:\\Users\\you\\AppData\\OneDrive.exe /background', enabled: true },
+        { location: "HKCU", name: "Discord", command: 'C:\\Users\\you\\AppData\\Discord.exe', enabled: false },
+        { location: "Startup folder", name: "Steam.lnk", command: 'C:\\Users\\you\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Steam.lnk', enabled: true },
+        { location: "HKLM", name: "SecurityHealth", command: 'C:\\Windows\\System32\\SecurityHealthSystray.exe', enabled: true },
       ];
     case "remove_startup_item":
+    case "set_startup_enabled":
+    case "cancel_scan":
       return null;
+    case "create_restore_point":
+      return "Preview only — the real app creates a Windows restore point here.";
+    case "flush_dns":
+      return "Preview only — the real app flushes the DNS cache here.";
+    case "empty_recycle_bin":
+      return { freedBytes: 640_000_000, removedFiles: 128 };
+    case "open_storage_settings":
+      return "Preview only — the real app opens Windows Storage settings here.";
+    case "open_download_page":
+      return "Preview only — the real app opens the GitHub releases page here.";
+    case "save_report":
+      return "Preview only — no file was saved.";
     case "check_for_updates":
       return {
         current_version: APP_VERSION,
@@ -451,7 +477,9 @@ async function demoInvoke(cmd, args = {}) {
         version: null,
         notes: "Clear live system status, platform-aware controls, and a refreshed dashboard.",
         download_size: 0,
-        message: "You're on the latest version.",
+        message: "You're on the latest version (preview data).",
+        installable: false, source: "github",
+        download_url: "https://github.com/Makerxm800/Optimakerpro/releases/latest",
       };
     case "get_tweak_catalog":
       return demoCatalog;
@@ -552,6 +580,10 @@ function setPage(page) {
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   $("#pageTitle").textContent = PAGE_TITLES[page] || "Optimakerpro";
+  // Each page starts at its top — keeping the previous page's scroll
+  // offset could land the user on blank space below a shorter page.
+  const content = document.querySelector(".content");
+  if (content) content.scrollTop = 0;
   if (page === "performance") {
     renderPerformanceStats(); // from the last snapshot, no waiting for a poll
     refreshPerformancePage();
@@ -568,7 +600,6 @@ function openSettings() {
   if (!overlay) return;
   state.settingsOpen = true;
   overlay.classList.remove("hidden");
-  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === "settings"));
   const search = $("#settingsSearch");
   if (search) setTimeout(() => search.focus(), 80);
 }
@@ -578,7 +609,6 @@ function closeSettings() {
   if (!overlay) return;
   state.settingsOpen = false;
   overlay.classList.add("hidden");
-  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === state.page));
   const search = $("#settingsSearch");
   if (search) search.value = "";
   applySettingsSearch("");
@@ -629,6 +659,18 @@ function persistSettings() {
     });
 }
 
+/* Every switch gets a visible On/Off word — state must never be
+   guessable only from a dim track in dark mode. */
+function ensureSwitchLabel(sw, on) {
+  let label = sw.nextElementSibling;
+  if (!label || !label.classList.contains("switch-state")) {
+    label = document.createElement("span");
+    label.className = "switch-state";
+    sw.after(label);
+  }
+  label.textContent = on ? "On" : "Off";
+}
+
 function syncSettingUI() {
   const s = state.settings;
   $$(".switch[data-setting]").forEach((sw) => {
@@ -636,7 +678,9 @@ function syncSettingUI() {
     // Disabled until settings actually load — toggling early used to crash.
     sw.disabled = !s || (windowsOnly && state.platform.id !== "windows");
     if (!s) return;
-    sw.setAttribute("aria-checked", String(!!s[sw.dataset.setting] && !sw.disabled));
+    const on = !!s[sw.dataset.setting] && !sw.disabled;
+    sw.setAttribute("aria-checked", String(on));
+    ensureSwitchLabel(sw, on);
   });
   if (!s) return;
   $("#silentChip").classList.toggle("on", !!s.silentMode);
@@ -677,14 +721,8 @@ async function toggleSetting(key) {
 const RING_CIRCUMFERENCE = 527.79;
 
 function computeScore(snap) {
-  if (!snap) return null;
-  const memPct = snap.mem_total_bytes ? (snap.mem_used_bytes / snap.mem_total_bytes) * 100 : 0;
-  let junkPenalty = 0;
-  if (state.junk) {
-    const gb = state.junk.reduce((a, b) => a + b.size_bytes, 0) / 1024 ** 3;
-    junkPenalty = Math.min(15, gb * 2);
-  }
-  return Math.max(5, Math.min(100, Math.round(100 - snap.cpu_usage * 0.3 - memPct * 0.4 - junkPenalty)));
+  const result = window.OPMLogic.computeHealthScore(snap, state.junk);
+  return result ? result.score : null;
 }
 
 let lastScore = 50;
@@ -718,8 +756,9 @@ function renderStats() {
       score >= 50 ? "Fair — a cleanup would help" :
       "Needs attention";
     $("#scoreHeadline").textContent = headline;
+    const scored = window.OPMLogic.computeHealthScore(snap, state.junk);
     $("#scoreSub").textContent =
-      `${snap.os_name} ${snap.os_version} · running for ${Math.floor(snap.uptime_secs / 3600)}h`;
+      `${snap.os_name} ${snap.os_version} · running for ${Math.floor(snap.uptime_secs / 3600)}h · score from ${scored.factors.join(", ")}`;
   }
 }
 
@@ -891,12 +930,36 @@ function renderFindings() {
     ? `Scanned ${timeAgo(state.scannedAt)} · optimization is on`
     : `Scanned ${timeAgo(state.scannedAt)} · nothing was changed yet`;
   const junk = state.junk || [];
-  const junkTotal = junk.reduce((a, b) => a + b.size_bytes, 0);
-  const junkFiles = junk.reduce((a, b) => a + b.file_count, 0);
-  $("#findingsJunk").textContent = junkTotal ? `${fmtBytes(junkTotal)} junk` : "No junk";
-  $("#findingsJunkText").textContent = junkTotal
-    ? `${fmtBytes(junkTotal)} in ${junkFiles} files across ${junk.filter((i) => i.size_bytes > 0).length} categories. Deleting junk is permanent and separate — review it in Cleanup.`
-    : "No junk worth deleting was found. Deleting junk is permanent and separate from Optimize.";
+  const totals = window.OPMLogic.junkTotals(junk);
+  $("#findingsJunk").textContent = totals.size ? `${fmtBytes(totals.size)} junk` : "No junk";
+  const recentNote = totals.recentFiles
+    ? ` Another ${fmtBytes(totals.recentSize)} in ${totals.recentFiles} files is younger than an hour and was left alone.`
+    : "";
+  const failedNote = totals.failed
+    ? ` ${totals.failed} categor${totals.failed === 1 ? "y" : "ies"} could not be scanned (see Cleanup for the reason).`
+    : "";
+  $("#findingsJunkText").textContent =
+    (totals.size
+      ? `${fmtBytes(totals.size)} in ${totals.files} files across ${totals.withJunk} categories. Deleting junk is permanent and separate — review it in Cleanup.`
+      : "No junk old enough to delete was found. Deleting junk is permanent and separate from Optimize.") +
+    recentNote + failedNote;
+  const errBox = $("#scanErrors");
+  if (errBox) {
+    if (state.scanErrors && state.scanErrors.length) {
+      errBox.classList.remove("hidden");
+      errBox.innerHTML = `<strong>Part of the scan failed:</strong> ${state.scanErrors.map((e) => esc(e.error)).join(" ")}`;
+    } else {
+      errBox.classList.add("hidden");
+      errBox.innerHTML = "";
+    }
+  }
+  const restoreRow = $("#restoreRow");
+  if (restoreRow) {
+    restoreRow.classList.toggle(
+      "hidden",
+      state.platform.id !== "windows" || state.optimize.applied
+    );
+  }
 
   const list = $("#optList");
   const title = $("#findingsOptTitle");
@@ -949,13 +1012,19 @@ function renderFindings() {
   renderOptimizeToggle();
 }
 
-/* One scan, shared by Dashboard and Cleanup: junk categories with honest
-   per-category progress, plus current optimization states. */
+/* One scan, shared by Dashboard and Cleanup. Junk, tweak catalog and
+   tweak states are independent parts: each can fail or be cancelled
+   without taking the others down. Previously all three shared one
+   try block, so a slow/failing tweak-state read marked the whole
+   scan "failed", Optimize never enabled, and junk results vanished. */
 async function runScan() {
   if (state.scanning) return;
   state.scanning = true;
+  state.scanErrors = [];
+  state.scanCancelled = false;
   const dashBtn = $("#scanDashBtn");
   const cleanScanBtn = $("#scanBtn");
+  const cancelBtn = $("#cancelScanBtn");
   const wrap = $("#optimizeProgress");
   const bar = $("#optimizeBar");
   const label = $("#optimizeStatus");
@@ -964,52 +1033,126 @@ async function runScan() {
   const scanLabel = $("#scanStatus");
   dashBtn?.classList.add("busy");
   cleanScanBtn?.classList.add("busy");
+  cancelBtn?.classList.remove("hidden");
   wrap.classList.remove("hidden");
   scanWrap.classList.remove("hidden");
   bar.classList.add("indeterminate");
   scanBar.classList.add("indeterminate");
+  bar.style.width = "0%";
+  scanBar.style.width = "0%";
   label.textContent = "Scanning…";
   scanLabel.textContent = "Scanning temp folders and caches…";
   $("#cleanSummary").classList.add("hidden");
+
+  const parts = {
+    junk: { ok: false },
+    catalog: { ok: state.platform.id !== "windows" || state.catalogLoaded },
+    states: { ok: state.platform.id !== "windows" },
+  };
+
+  // Part 1: junk categories (streamed per category via scan-category).
   try {
-    const items = await invoke("scan_junk");
+    const result = await invoke("scan_junk");
+    const items = Array.isArray(result) ? result : result.items || [];
     state.junk = items;
-    if (state.platform.id === "windows") {
-      if (!state.catalogLoaded) {
-        state.catalog = await invoke("get_tweak_catalog");
-        state.catalogLoaded = true;
-      }
-      const states = await invoke("get_tweak_states");
-      state.tweakStates = Object.fromEntries(states.map((x) => [x.id, x]));
-    }
-    state.scannedAt = Date.now();
+    state.scanCancelled = !!(result && result.cancelled);
+    parts.junk = { ok: true };
     renderCleanList();
-    const total = items.reduce((a, b) => a + b.size_bytes, 0);
-    $("#statJunk").textContent = fmtBytes(total);
-    $("#statJunkSub").textContent = `${items.reduce((a, b) => a + b.file_count, 0)} files found`;
-    label.textContent = `Scan complete — found ${fmtBytes(total)} of junk`;
-    scanLabel.textContent = `Found ${fmtBytes(total)} of junk`;
-    renderFindings();
-    renderStats();
+    const totals = window.OPMLogic.junkTotals(items);
+    $("#statJunk").textContent = fmtBytes(totals.size);
+    $("#statJunkSub").textContent =
+      `${totals.files} files found` +
+      (totals.recentFiles ? ` · ${fmtBytes(totals.recentSize)} too recent` : "");
   } catch (e) {
-    toast("Scan failed", { body: String(e), kind: "err" });
-    label.textContent = "Scan failed";
-    scanLabel.textContent = "Scan failed";
-  } finally {
-    state.scanning = false;
-    dashBtn?.classList.remove("busy");
-    cleanScanBtn?.classList.remove("busy");
-    bar.classList.remove("indeterminate");
-    scanBar.classList.remove("indeterminate");
-    await animateBar(bar, 100, 300);
-    scanBar.style.width = "100%";
-    setTimeout(() => {
-      wrap.classList.add("hidden");
-      scanWrap.classList.add("hidden");
-      bar.style.width = "0%";
-      scanBar.style.width = "0%";
-    }, 650);
+    parts.junk = { ok: false, error: String(e) };
   }
+
+  // Part 2: optimization catalog + current states (Windows only),
+  // each with its own timeout so a hung registry/powercfg read can
+  // never stall the whole scan.
+  if (state.platform.id === "windows") {
+    label.textContent = "Checking current optimization states…";
+    if (!state.catalogLoaded) {
+      try {
+        state.catalog = await withTimeout(invoke("get_tweak_catalog"), 15000);
+        state.catalogLoaded = true;
+        parts.catalog = { ok: true };
+      } catch (e) {
+        parts.catalog = { ok: false, error: String(e?.message || e) };
+      }
+    }
+    try {
+      const states = await withTimeout(invoke("get_tweak_states"), 20000);
+      state.tweakStates = Object.fromEntries(states.map((x) => [x.id, x]));
+      parts.states = { ok: true };
+    } catch (e) {
+      parts.states = {
+        ok: false,
+        error: `Could not read current optimization states (${String(e?.message || e)}). Junk results above are still valid — try Scan again.`,
+      };
+    }
+  }
+
+  const summary = window.OPMLogic.summarizeScanParts(parts);
+  state.scanErrors = summary.errors;
+  if (summary.anyOk) {
+    state.scannedAt = Date.now();
+  }
+
+  const totals = window.OPMLogic.junkTotals(state.junk || []);
+  if (!summary.anyOk) {
+    toast("Scan failed", {
+      body: summary.errors.map((e) => e.error).join(" "),
+      kind: "err",
+    });
+    label.textContent = "Scan failed — see the error below";
+    scanLabel.textContent = "Scan failed";
+  } else if (state.scanCancelled) {
+    label.textContent = `Scan cancelled — partial results: ${fmtBytes(totals.size)} junk found so far`;
+    scanLabel.textContent = label.textContent;
+    toast("Scan cancelled", { body: "Partial results are shown; nothing was changed." });
+  } else if (summary.partial) {
+    label.textContent = `Scan finished with problems — found ${fmtBytes(totals.size)} of junk`;
+    scanLabel.textContent = label.textContent;
+    toast("Scan finished with problems", {
+      kind: "err",
+      body: summary.errors.map((e) => e.error).join(" "),
+    });
+  } else {
+    label.textContent = `Scan complete — found ${fmtBytes(totals.size)} of junk`;
+    scanLabel.textContent = `Found ${fmtBytes(totals.size)} of junk`;
+  }
+
+  renderFindings();
+  renderStats();
+  renderOptimizeToggle();
+
+  state.scanning = false;
+  dashBtn?.classList.remove("busy");
+  cleanScanBtn?.classList.remove("busy");
+  cancelBtn?.classList.add("hidden");
+  bar.classList.remove("indeterminate");
+  scanBar.classList.remove("indeterminate");
+  bar.style.width = "100%";
+  scanBar.style.width = "100%";
+  setTimeout(() => {
+    wrap.classList.add("hidden");
+    scanWrap.classList.add("hidden");
+    bar.style.width = "0%";
+    scanBar.style.width = "0%";
+  }, 900);
+}
+
+async function cancelScan() {
+  try {
+    await invoke("cancel_scan");
+  } catch {
+    /* the scan result itself will report partial data */
+  }
+  const label = $("#optimizeStatus");
+  if (label) label.textContent = "Cancelling…";
+  const scanLabel = $("#scanStatus");
+  if (scanLabel) scanLabel.textContent = "Cancelling…";
 }
 
 async function toggleOptimize() {
@@ -1040,6 +1183,25 @@ async function toggleOptimize() {
     } else {
       const ids = selectedOptIds();
       if (!ids.length) return;
+      // Offered restore point: real attempt, honest failure, and the
+      // user decides whether to continue without one.
+      if ($("#restorePointCheck")?.checked && state.platform.id === "windows") {
+        label.textContent = "Creating a system restore point — Windows will ask for permission…";
+        try {
+          const msg = await invoke("create_restore_point");
+          toast("Restore point", { kind: "good", body: String(msg) });
+        } catch (e) {
+          const proceed = await confirmDialog(
+            "Restore point not created",
+            `${String(e)} Continue applying optimizations without one? Your original settings are still saved for Reset.`,
+            "Continue without"
+          );
+          if (!proceed) {
+            label.textContent = "Optimize cancelled — nothing was changed.";
+            return;
+          }
+        }
+      }
       const needsAdmin = ids.some((id) => state.catalog.find((d) => d.id === id)?.needs_admin);
       label.textContent = needsAdmin
         ? "Applying optimizations — Windows will ask for permission once…"
@@ -1050,16 +1212,27 @@ async function toggleOptimize() {
         state.tweakStates[r.id] = r;
       });
       summarizeTweakResults(res.results, true);
-      pushActivity({
-        icon: "good",
-        title: "Optimization applied",
-        sub: `${res.results.filter((r) => !r.error).length} optimizations on · Reset anytime`,
-      });
+      const okCount = res.results.filter((r) => !r.error).length;
+      if (okCount > 0) {
+        pushActivity({
+          icon: "good",
+          title: "Optimization applied",
+          sub: `${okCount} optimizations on · Reset anytime`,
+        });
+      } else {
+        label.textContent = "Nothing applied — every optimization failed (see the error).";
+      }
     }
     if (state.platform.id === "windows") {
-      const states = await invoke("get_tweak_states");
-      state.tweakStates = Object.fromEntries(states.map((x) => [x.id, x]));
-      if (state.catalogLoaded) renderTweaks();
+      // A refresh failure must not turn a successful apply/reset into
+      // a reported failure.
+      try {
+        const states = await withTimeout(invoke("get_tweak_states"), 20000);
+        state.tweakStates = Object.fromEntries(states.map((x) => [x.id, x]));
+        if (state.catalogLoaded) renderTweaks();
+      } catch {
+        /* keep last known states */
+      }
     }
     renderFindings();
     renderOptimizeToggle();
@@ -1091,6 +1264,20 @@ async function loadOptimizeState() {
    Cleanup page
    ============================================================ */
 
+function cleanRowNote(item) {
+  const notes = [];
+  if (item.recent_count) {
+    notes.push(
+      `${fmtBytes(item.recent_bytes)} in ${item.recent_count} files too recent (<1h) — left alone`
+    );
+  }
+  if (item.unreadable) notes.push(`${item.unreadable} files/folders unreadable (locked or no permission)`);
+  if (item.id === "recycle_bin" && item.size_bytes > 0) {
+    notes.push("Emptying the Recycle Bin is permanent");
+  }
+  return notes;
+}
+
 function renderCleanList() {
   const list = $("#cleanList");
   const items = state.junk || [];
@@ -1099,18 +1286,34 @@ function renderCleanList() {
     return;
   }
   list.innerHTML = items
-    .map(
-      (item) => `
-    <li class="clean-row" data-id="${esc(item.id)}">
-      <input type="checkbox" checked data-id="${esc(item.id)}" aria-label="Select ${esc(item.label)}" />
-      <div class="clean-info"><strong>${esc(item.label)}</strong><span>${esc(item.description)}</span></div>
-      <span class="clean-size">${fmtBytes(item.size_bytes)}</span>
+    .map((item) => {
+      const cleanable = item.size_bytes > 0;
+      const notes = cleanRowNote(item);
+      return `
+    <li class="clean-row ${cleanable ? "" : "is-unavailable"}" data-id="${esc(item.id)}">
+      <input type="checkbox" ${cleanable ? "checked" : "disabled"} data-id="${esc(item.id)}" aria-label="Select ${esc(item.label)}" />
+      <div class="clean-info"><strong>${esc(item.label)}</strong><span>${esc(item.description)}</span>
+        ${notes.map((n) => `<span class="clean-note">${esc(n)}</span>`).join("")}
+        ${item.error ? `<span class="clean-note err">${esc(item.error)}</span>` : ""}
+      </div>
+      <span class="clean-size">${fmtBytes(item.size_bytes)}${item.file_count ? `<span class="clean-note">${item.file_count} files</span>` : ""}</span>
       <span class="clean-state"></span>
-    </li>`
-    )
+    </li>`;
+    })
     .join("");
   list.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
     cb.addEventListener("change", updateCleanSelection);
+  });
+  // Whole row toggles its checkbox.
+  list.querySelectorAll(".clean-row").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.target.tagName === "INPUT") return;
+      const cb = row.querySelector('input[type="checkbox"]');
+      if (cb && !cb.disabled) {
+        cb.checked = !cb.checked;
+        updateCleanSelection();
+      }
+    });
   });
   updateCleanSelection();
   $("#itemsCard").classList.remove("hidden");
@@ -1124,10 +1327,10 @@ function updateCleanSelection() {
   const items = state.junk || [];
   const ids = selectedIds();
   const total = items.filter((i) => ids.includes(i.id)).reduce((a, b) => a + b.size_bytes, 0);
-  $("#cleanBtn").disabled = ids.length === 0;
-  $("#junkTotal").textContent = `${ids.length}/${items.length} selected · ${fmtBytes(total)}`;
-  const allChecked = ids.length === items.length && items.length > 0;
-  $("#checkAll").checked = allChecked;
+  $("#cleanBtn").disabled = ids.length === 0 || state.cleaning;
+  $("#junkTotal").textContent = `${ids.length} selected · ${fmtBytes(total)}`;
+  const cleanable = items.filter((i) => i.size_bytes > 0).length;
+  $("#checkAll").checked = cleanable > 0 && ids.length === cleanable;
 }
 
 async function scanJunk() {
@@ -1137,8 +1340,19 @@ async function scanJunk() {
 async function cleanSelected() {
   const btn = $("#cleanBtn");
   const ids = selectedIds();
-  if (!ids.length) return;
+  if (!ids.length || state.cleaning) return;
+  if (ids.includes("recycle_bin")) {
+    const bin = (state.junk || []).find((i) => i.id === "recycle_bin");
+    const ok = await confirmDialog(
+      "Empty the Recycle Bin?",
+      `This permanently deletes ${bin ? `${fmtBytes(bin.size_bytes)} in ${bin.file_count} items` : "everything in the Recycle Bin"}. It cannot be undone.`,
+      "Empty Recycle Bin"
+    );
+    if (!ok) return;
+  }
+  state.cleaning = true;
   btn.classList.add("busy");
+  $("#cancelCleanBtn")?.classList.remove("hidden");
   const rows = new Map($$("#cleanList .clean-row").map((r) => [r.dataset.id, r]));
   ids.forEach((id) => {
     const row = rows.get(id);
@@ -1146,29 +1360,55 @@ async function cleanSelected() {
   });
   try {
     const res = await invoke("clean_junk", { ids });
+    const byId = Object.fromEntries((res.categories || []).map((c) => [c.id, c]));
     ids.forEach((id) => {
       const row = rows.get(id);
-      if (row) {
+      if (!row) return;
+      const cat = byId[id];
+      if (cat && cat.error && cat.removed_files === 0) {
+        row.querySelector(".clean-state").textContent = "!";
+        row.querySelector(".clean-state").title = cat.error;
+      } else {
         row.classList.add("done");
         row.querySelector(".clean-state").textContent = "✓";
       }
     });
-    state.history.cleans.unshift({ at: Date.now(), freed: res.freed_bytes });
-    state.history.cleans = state.history.cleans.slice(0, 20);
-    saveJSON("opm-history", state.history);
-    renderActivity();
-    renderHistory();
+    if (res.freed_bytes > 0) {
+      state.history.cleans.unshift({ at: Date.now(), freed: res.freed_bytes });
+      state.history.cleans = state.history.cleans.slice(0, 20);
+      saveJSON("opm-history", state.history);
+      renderActivity();
+      renderHistory();
+    }
+    const failures = (res.categories || []).filter((c) => c.error);
     const summary = $("#cleanSummary");
-    summary.textContent = `Freed ${fmtBytes(res.freed_bytes)} — ${res.removed_files} files removed${
-      res.skipped ? `, ${res.skipped} locked files skipped` : ""
-    }.`;
+    summary.textContent =
+      `Freed ${fmtBytes(res.freed_bytes)} — ${res.removed_files} files removed` +
+      (res.skipped ? `, ${res.skipped} locked files skipped` : "") +
+      (res.cancelled ? ". Cleaning was cancelled — some files remain" : "") +
+      (failures.length
+        ? `. Problems: ${failures.map((c) => `${c.id}: ${c.error}`).join(" ")}`
+        : ".");
     summary.classList.remove("hidden");
-    toast(`Freed ${fmtBytes(res.freed_bytes)}`, { kind: "good", body: `${res.removed_files} files removed.` });
+    if (res.freed_bytes > 0) {
+      toast(`Freed ${fmtBytes(res.freed_bytes)}`, {
+        kind: failures.length ? "" : "good",
+        body: `${res.removed_files} files removed.${failures.length ? " Some categories had problems — see Cleanup." : ""}`,
+      });
+    } else {
+      toast("Nothing was removed", {
+        kind: "err",
+        body: failures.length ? failures[0].error : "The selected files may be locked or need administrator rights.",
+      });
+    }
     setTimeout(() => scanJunk(), 1200);
   } catch (e) {
     toast("Cleanup failed", { body: String(e), kind: "err" });
   } finally {
+    state.cleaning = false;
     btn.classList.remove("busy");
+    $("#cancelCleanBtn")?.classList.add("hidden");
+    updateCleanSelection();
   }
 }
 
@@ -1215,8 +1455,8 @@ async function refreshPerformancePage() {
       </li>`
       )
       .join("");
-  } catch {
-    /* ignore */
+  } catch (e) {
+    $("#procList").innerHTML = `<li class="list-empty">Could not read processes: ${esc(String(e))}</li>`;
   }
   if (state.platform.id !== "windows") {
     $("#startupList").innerHTML = `<li class="list-empty">Startup app controls are available on Windows.</li>`;
@@ -1225,8 +1465,8 @@ async function refreshPerformancePage() {
   try {
     const items = await invoke("list_startup");
     renderStartup(items);
-  } catch {
-    $("#startupList").innerHTML = `<li class="list-empty">Startup list is only available on Windows.</li>`;
+  } catch (e) {
+    $("#startupList").innerHTML = `<li class="list-empty">Could not read startup apps: ${esc(String(e))}</li>`;
   }
 }
 
@@ -1239,18 +1479,44 @@ function renderStartup(items) {
   list.innerHTML = items
     .map(
       (item, i) => `
-    <li data-i="${i}">
+    <li data-i="${i}" class="${item.enabled ? "" : "startup-off"}">
       <span class="loc-badge">${esc(item.location)}</span>
       <div class="startup-name"><strong>${esc(item.name)}</strong><span>${esc(item.command)}</span></div>
-      <button class="btn btn-sm btn-ghost btn-ghost-danger" data-remove="${esc(item.name)}" data-loc="${esc(item.location)}">Remove</button>
+      <span class="startup-actions">
+        <span class="switch-wrap">
+          <button class="switch" role="switch" aria-checked="${!!item.enabled}" data-toggle="${esc(item.name)}" data-loc="${esc(item.location)}" aria-label="Enable ${esc(item.name)} at startup"><span class="knob"></span></button>
+          <span class="switch-state">${item.enabled ? "On" : "Off"}</span>
+        </span>
+        <button class="btn btn-sm btn-ghost btn-ghost-danger" data-remove="${esc(item.name)}" data-loc="${esc(item.location)}">Remove</button>
+      </span>
     </li>`
     )
     .join("");
+  list.querySelectorAll("[data-toggle]").forEach((sw) => {
+    sw.addEventListener("click", async () => {
+      const name = sw.dataset.toggle;
+      const location = sw.dataset.loc;
+      const enabling = sw.getAttribute("aria-checked") !== "true";
+      sw.disabled = true;
+      try {
+        await invoke("set_startup_enabled", { location, name, enabled: enabling });
+        toast(`${name} ${enabling ? "will launch" : "won't launch"} at sign-in`, { kind: "good" });
+        if (name === "Optimakerpro" && state.settings) {
+          state.settings.launchOnStartup = enabling;
+          syncSettingUI();
+        }
+        refreshPerformancePage();
+      } catch (e) {
+        sw.disabled = false;
+        toast("Couldn't change startup item", { body: String(e), kind: "err" });
+      }
+    });
+  });
   list.querySelectorAll("[data-remove]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const name = btn.dataset.remove;
       const location = btn.dataset.loc;
-      if (!(await confirmDialog("Remove from startup?", `"${name}" will no longer launch when you sign in.`))) return;
+      if (!(await confirmDialog("Remove from startup?", `"${name}" will no longer launch when you sign in. This deletes the entry — use the toggle instead if you might want it back.`))) return;
       try {
         await invoke("remove_startup_item", { location, name });
         if (name === "Optimakerpro" && state.settings) {
@@ -1301,25 +1567,37 @@ async function boostMemory() {
 
 async function refreshGameData(forceRefresh = false) {
   if (state.platform.id !== "windows") return;
-  try {
-    const [games, states] = await Promise.all([
-      invoke("list_games", { forceRefresh }),
-      invoke("get_tweak_states"),
-    ]);
-    state.games = games;
-    state.tweakStates = Object.fromEntries(states.map((s) => [s.id, s]));
-    if (!state.catalogLoaded) {
-      state.catalog = await invoke("get_tweak_catalog");
+  // Each part loads independently: a game-detection failure must not
+  // blank the tweak cards, and vice versa.
+  const jobs = [
+    ["games", invoke("list_games", { forceRefresh })],
+    ["tweak states", withTimeout(invoke("get_tweak_states"), 20000)],
+  ];
+  if (!state.catalogLoaded) jobs.push(["catalog", invoke("get_tweak_catalog")]);
+  if (!state.topology) jobs.push(["topology", invoke("get_core_topology")]);
+  const results = await Promise.allSettled(jobs.map(([, p]) => p));
+  const failures = [];
+  results.forEach((r, i) => {
+    const name = jobs[i][0];
+    if (r.status === "rejected") {
+      failures.push(`${name}: ${String(r.reason?.message || r.reason)}`);
+      return;
+    }
+    if (name === "games") state.games = r.value;
+    if (name === "tweak states") {
+      state.tweakStates = Object.fromEntries(r.value.map((x) => [x.id, x]));
+    }
+    if (name === "catalog") {
+      state.catalog = r.value;
       state.catalogLoaded = true;
     }
-    if (!state.topology) {
-      state.topology = await invoke("get_core_topology");
-    }
-    renderGames();
-    renderTweaks();
-    updateGameBanner();
-  } catch (e) {
-    toast("Couldn't load Game Mode data", { body: String(e), kind: "err" });
+    if (name === "topology") state.topology = r.value;
+  });
+  renderGames();
+  renderTweaks();
+  updateGameBanner();
+  if (failures.length) {
+    toast("Some Game Mode data couldn't load", { body: failures.join(" "), kind: "err" });
   }
 }
 
@@ -1389,6 +1667,13 @@ async function addGame() {
     } catch (e) {
       toast("Couldn't add game", { body: String(e), kind: "err" });
     }
+  } else if (isTauri) {
+    // Real app but the file picker plugin is unavailable: say so.
+    // (This used to silently add a fake demo game.)
+    toast("File picker unavailable", {
+      kind: "err",
+      body: "Optimakerpro couldn't open the file picker on this system, so no game was added.",
+    });
   } else {
     await invoke("add_game_from_path", { path: "demo" });
     await refreshGameData();
@@ -1429,7 +1714,14 @@ function renderTweaks() {
     .join("");
 
   grid.querySelectorAll("[data-tweak]").forEach((sw) => {
-    sw.addEventListener("click", () => toggleTweak(sw.dataset.tweak));
+    sw.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleTweak(sw.dataset.tweak);
+    });
+  });
+  grid.querySelectorAll("[data-activate]").forEach((label) => {
+    label.style.cursor = "pointer";
+    label.addEventListener("click", () => toggleTweak(label.dataset.activate));
   });
   grid.querySelectorAll("[data-info]").forEach((btn) => {
     btn.addEventListener("click", () => showTweakInfo(btn.dataset.info));
@@ -1575,10 +1867,18 @@ function openGameTweaks(gameId) {
       sw.style.opacity = "0.35";
       sw.style.cursor = "not-allowed";
     }
-    sw.addEventListener("click", () => {
+    const flip = () => {
+      if (sw.disabled) return;
       pending[key] = !pending[key];
       sw.setAttribute("aria-checked", String(pending[key]));
+      ensureSwitchLabel(sw, pending[key]);
+    };
+    sw.addEventListener("click", (e) => {
+      e.stopPropagation();
+      flip();
     });
+    sw.closest(".gt-row")?.addEventListener("click", flip);
+    ensureSwitchLabel(sw, !!pending[key]);
   });
 
   $("#gtCancel").addEventListener("click", closeModal);
@@ -1715,18 +2015,31 @@ async function checkForUpdates(manual) {
   }
   try {
     const info = await invoke("check_for_updates");
-    state.update = { available: info.available, version: info.version, checking: false };
+    state.update = {
+      available: info.available,
+      version: info.version,
+      checking: false,
+      installable: !!info.installable,
+      source: info.source || "none",
+      downloadUrl: info.download_url || null,
+    };
+    const installBtn = $("#installUpdateBtn");
     if (info.available) {
       setUpdateStatus(`Version ${info.version} is available (you're on v${info.current_version}).`);
-      $("#installUpdateBtn").classList.remove("hidden");
+      note.textContent = info.message || "";
+      note.className = "update-note muted";
+      installBtn.textContent = info.installable ? "Download & install" : "Open download page";
+      installBtn.classList.remove("hidden");
       // Announce even quiet background checks so the update is never missed.
       toast(`Update ${info.version} available`, {
         kind: "good",
-        body: "Open Settings → App updates and click Download & install.",
+        body: info.installable
+          ? "Open Settings → About and click Download & install."
+          : "Open Settings → About to get it from the download page.",
       });
     } else {
-      setUpdateStatus(`You're on the latest version (v${info.current_version}).`);
-      $("#installUpdateBtn").classList.add("hidden");
+      setUpdateStatus(info.message || `You're on the latest version (v${info.current_version}).`);
+      installBtn.classList.add("hidden");
     }
   } catch (e) {
     state.update.checking = false;
@@ -1742,6 +2055,17 @@ async function checkForUpdates(manual) {
 }
 
 async function installUpdate() {
+  // No signed feed for this release: the working path is the
+  // download page, not a dead install button.
+  if (state.update.available && !state.update.installable && isTauri) {
+    try {
+      const msg = await invoke("open_download_page");
+      toast("Download page", { kind: "good", body: String(msg) });
+    } catch (e) {
+      toast("Couldn't open the download page", { body: String(e), kind: "err" });
+    }
+    return;
+  }
   const note = $("#updateNote");
   const wrap = $("#updateProgressWrap");
   const bar = $("#updateBar");
@@ -1754,28 +2078,9 @@ async function installUpdate() {
   note.className = "update-note muted";
 
   if (!isTauri) {
-    // Preview mode: simulate a real download + install so the flow is visible.
-    const total = 6_740_000;
-    let done = 0;
-    bar.classList.remove("indeterminate");
-    await sleep(250);
-    while (done < total) {
-      done = Math.min(total, done + 220_000 + Math.random() * 500_000);
-      bar.style.transition = "width 0.25s ease";
-      bar.style.width = `${(done / total) * 100}%`;
-      label.textContent = `Downloading… ${fmtBytes(done)} / ${fmtBytes(total)}`;
-      await sleep(140);
-    }
-    label.textContent = "Installing…";
-    await sleep(1400);
-    label.textContent = "Preview only — no update was installed.";
+    wrap.classList.add("hidden");
     $("#checkUpdatesBtn").classList.remove("busy");
     toast("Preview only", { body: "This is the browser preview; the real app downloads, installs and restarts itself." });
-    setUpdateStatus(`You're on the latest version (v${APP_VERSION}).`);
-    setTimeout(() => {
-      wrap.classList.add("hidden");
-      bar.style.width = "0%";
-    }, 1600);
     return;
   }
 
@@ -1807,17 +2112,84 @@ function onUpdateProgress(payload) {
 }
 
 /* ============================================================
+   Tools + diagnostics report
+   ============================================================ */
+
+async function runTool(btnId, fn) {
+  const btn = $(btnId);
+  const result = $("#toolResult");
+  btn?.classList.add("busy");
+  if (result) result.textContent = "Working…";
+  try {
+    const msg = await fn();
+    if (result) result.textContent = msg;
+    toast("Done", { kind: "good", body: msg });
+  } catch (e) {
+    if (result) result.textContent = String(e);
+    toast("Tool failed", { body: String(e), kind: "err" });
+  } finally {
+    btn?.classList.remove("busy");
+  }
+}
+
+function currentReport() {
+  const scored = state.snapshot
+    ? window.OPMLogic.computeHealthScore(state.snapshot, state.junk)
+    : null;
+  return window.OPMLogic.buildReport({
+    generatedAt: new Date().toISOString(),
+    version: APP_VERSION,
+    platform: `${state.platform.label}${state.platform.arch ? ` · ${state.platform.arch}` : ""}${isTauri ? "" : " (browser preview — demo data)"}`,
+    snapshot: state.snapshot,
+    score: scored,
+    scannedAt: state.scannedAt,
+    scanCancelled: state.scanCancelled,
+    scanErrors: state.scanErrors,
+    junk: state.junk || [],
+    optimize: state.optimize,
+    tweakStates: state.tweakStates,
+    update: state.update,
+  });
+}
+
+async function copyReport() {
+  const text = currentReport();
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Report copied", { kind: "good", body: "Paste it wherever you need to send it." });
+  } catch {
+    // Clipboard API can be unavailable in some webviews: show the
+    // report so it can be selected and copied manually.
+    const box = openModal(`
+      <h2>Scan report</h2>
+      <textarea id="reportText" rows="16" style="width:100%">${esc(text)}</textarea>
+      <div class="modal-actions"><button class="btn" id="reportClose">Close</button></div>
+    `);
+    box.querySelector("#reportText").select();
+    box.querySelector("#reportClose").addEventListener("click", closeModal);
+  }
+}
+
+async function saveReport() {
+  try {
+    const path = await invoke("save_report", { text: currentReport() });
+    toast("Report saved", { kind: "good", body: String(path) });
+  } catch (e) {
+    toast("Couldn't save report", { body: String(e), kind: "err" });
+  }
+}
+
+/* ============================================================
    Wiring
    ============================================================ */
 
 function wire() {
-  // Navigation (Settings opens the centered overlay instead of a page)
+  // Navigation — Settings is not a tab/page: the circular gear button
+  // opens it as a popup over the one main UI.
   $$(".nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (btn.dataset.page === "settings") openSettings();
-      else setPage(btn.dataset.page);
-    });
+    btn.addEventListener("click", () => setPage(btn.dataset.page));
   });
+  $("#settingsGearBtn")?.addEventListener("click", openSettings);
 
   // Settings overlay
   const overlay = $("#settingsOverlay");
@@ -1843,9 +2215,20 @@ function wire() {
     if (e.key === "Escape" && state.settingsOpen) closeSettings();
   });
 
-  // Settings toggles
+  // Settings toggles — switch, its On/Off label, and the whole row
+  // are all the same target.
   $$(".switch[data-setting]").forEach((sw) => {
-    sw.addEventListener("click", () => toggleSetting(sw.dataset.setting));
+    sw.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSetting(sw.dataset.setting);
+    });
+    const row = sw.closest(".setting-row, .feature-tile");
+    if (row) {
+      row.addEventListener("click", (e) => {
+        if (e.target.closest("button, select, input, a")) return;
+        toggleSetting(sw.dataset.setting);
+      });
+    }
   });
 
   $("#cleanupInterval").addEventListener("change", async (e) => {
@@ -1878,6 +2261,33 @@ function wire() {
   // Cleanup
   $("#scanBtn").addEventListener("click", scanJunk);
   $("#cleanBtn").addEventListener("click", cleanSelected);
+  $("#cancelScanBtn")?.addEventListener("click", cancelScan);
+  $("#cancelCleanBtn")?.addEventListener("click", cancelScan);
+  $("#copyReportBtn")?.addEventListener("click", copyReport);
+  $("#saveReportBtn")?.addEventListener("click", saveReport);
+  $("#toolRestoreBtn")?.addEventListener("click", () =>
+    runTool("#toolRestoreBtn", async () => String(await invoke("create_restore_point")))
+  );
+  $("#toolFlushDnsBtn")?.addEventListener("click", () =>
+    runTool("#toolFlushDnsBtn", async () => String(await invoke("flush_dns")))
+  );
+  $("#toolRecycleBtn")?.addEventListener("click", async () => {
+    const ok = await confirmDialog(
+      "Empty the Recycle Bin?",
+      "This permanently deletes everything in the Recycle Bin. It cannot be undone.",
+      "Empty Recycle Bin"
+    );
+    if (!ok) return;
+    runTool("#toolRecycleBtn", async () => {
+      const res = await invoke("empty_recycle_bin");
+      return res.removedFiles
+        ? `Recycle Bin emptied — freed ${fmtBytes(res.freedBytes)} (${res.removedFiles} items).`
+        : "Recycle Bin was already empty.";
+    });
+  });
+  $("#toolStorageBtn")?.addEventListener("click", () =>
+    runTool("#toolStorageBtn", async () => String(await invoke("open_storage_settings")))
+  );
   $("#checkAll").addEventListener("change", (e) => {
     $$("#cleanList input[type=checkbox]").forEach((cb) => (cb.checked = e.target.checked));
     updateCleanSelection();
@@ -1954,7 +2364,7 @@ function wire() {
     });
     T.event.listen("update-progress", (e) => onUpdateProgress(e.payload || {}));
     T.event.listen("scan-progress", (e) => {
-      const { index, total, label: cat } = e.payload || {};
+      const { index, total, label: cat, files, sizeBytes } = e.payload || {};
       if (!total) return;
       const pct = Math.round((index / total) * 100);
       for (const [barId, labelId] of [["#optimizeBar", "#optimizeStatus"], ["#scanBar", "#scanStatus"]]) {
@@ -1964,8 +2374,27 @@ function wire() {
           barEl.classList.remove("indeterminate");
           barEl.style.width = `${pct}%`;
         }
-        if (labelEl && index < total) labelEl.textContent = `Scanning ${cat}… (${index + 1}/${total})`;
+        if (labelEl && index < total) {
+          labelEl.textContent =
+            `Scanning ${cat}… (${index + 1}/${total})` +
+            (files ? ` · ${files} files · ${fmtBytes(sizeBytes || 0)} so far` : "");
+        }
       }
+    });
+    // Categories stream in as they finish — results appear live
+    // instead of after the slowest folder.
+    T.event.listen("scan-category", (e) => {
+      const { item } = e.payload || {};
+      if (!item || !state.scanning) return;
+      const items = state.junk ? state.junk.slice() : [];
+      const at = items.findIndex((i) => i.id === item.id);
+      if (at >= 0) items[at] = item;
+      else items.push(item);
+      state.junk = items;
+      renderCleanList();
+      const totals = window.OPMLogic.junkTotals(items);
+      $("#statJunk").textContent = fmtBytes(totals.size);
+      $("#statJunkSub").textContent = `${totals.files} files found so far…`;
     });
     T.event.listen("update-installing", () => {
       $("#updateProgressLabel").textContent = "Downloaded — installing…";

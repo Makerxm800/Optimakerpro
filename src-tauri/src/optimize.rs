@@ -137,6 +137,7 @@ fn apply_optimization_impl(ids: Vec<String>) -> Result<OptimizeResult, String> {
 
     // Snapshot BEFORE applying, and persist it first: even if the app
     // closes mid-apply, Reset can still restore the true originals.
+    let previous = state.clone();
     snapshot_for(&mut state, &wanted);
     for id in &wanted {
         if !state.tweak_ids.contains(id) {
@@ -147,7 +148,29 @@ fn apply_optimization_impl(ids: Vec<String>) -> Result<OptimizeResult, String> {
     state.applied_at = now_secs();
     save_state(&state)?;
 
-    let results = crate::game_mode::set_tweaks_impl(wanted, true)?;
+    let results = crate::game_mode::set_tweaks_impl(wanted.clone(), true)?;
+    let succeeded: Vec<String> = results
+        .iter()
+        .filter(|r| r.error.is_none())
+        .map(|r| r.id.clone())
+        .collect();
+    if succeeded.is_empty() {
+        // Nothing actually applied: the toggle must not claim ON.
+        // Restore the previous state file exactly.
+        save_state(&previous)?;
+        return Ok(OptimizeResult {
+            state: previous,
+            results,
+        });
+    }
+    if succeeded.len() < wanted.len() {
+        // Partial apply: keep only what really applied (plus anything
+        // applied earlier) so Reset and the toggle tell the truth.
+        state.tweak_ids.retain(|id| {
+            previous.tweak_ids.contains(id) || succeeded.contains(id)
+        });
+        save_state(&state)?;
+    }
     Ok(OptimizeResult { state, results })
 }
 

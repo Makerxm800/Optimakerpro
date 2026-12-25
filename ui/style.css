@@ -2031,3 +2031,50 @@ body {
   .score-side h2 { font-size: 17px; }
   .stats-grid, .features-grid { grid-template-columns: 1fr; }
 }
+
+/* ===== v1.2.0: gear settings, visible toggles, tools, scan honesty ===== */
+.gear-btn {
+  width: 38px; height: 38px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  background: var(--card-2); color: var(--text, #e8eaf2);
+  border: 1px solid #3a4060; transition: transform .35s var(--ease), border-color .2s, background .2s;
+}
+.gear-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gear-btn:hover { transform: rotate(40deg); border-color: var(--brand, #7c5cff); background: #232842; }
+.gear-btn:focus-visible { outline: 2px solid var(--brand, #7c5cff); outline-offset: 2px; }
+
+/* Toggles: OFF must be unmistakable in dark mode — lighter track,
+   bright knob, visible border, and an On/Off word beside the switch. */
+.switch { width: 52px; height: 28px; background: #2b3050; border: 1.5px solid #565f8a; }
+.switch .knob { width: 20px; height: 20px; margin-top: -10px; left: 3px; background: #dfe4f5; }
+.switch:hover { border-color: #7c86b8; }
+.switch[aria-checked="true"] .knob { transform: translateX(24px); background: #fff; }
+.switch[aria-checked="true"]:active .knob { transform: translateX(24px) scale(.88); }
+.switch-state { font-size: 11.5px; font-weight: 600; color: var(--muted, #9aa1b8); min-width: 22px; text-align: left; }
+.switch[aria-checked="true"] + .switch-state { color: #b39aff; }
+.switch-wrap { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+
+/* Whole rows are clickable targets */
+.setting-row, .feature-tile, .gt-row, .clean-row { cursor: pointer; }
+.setting-row:hover, .gt-row:hover { background: rgba(124,92,255,.05); }
+.clean-row .clean-note { display: block; font-size: 11.5px; color: var(--muted, #9aa1b8); margin-top: 2px; }
+.clean-row .clean-note.err { color: #ff9d9d; }
+.clean-row.is-unavailable { opacity: .62; cursor: default; }
+
+.scan-errors {
+  border: 1px solid rgba(255,157,157,.45); background: rgba(255,90,90,.08);
+  border-radius: 12px; padding: 10px 14px; margin: 10px 0; font-size: 13px;
+}
+.scan-errors strong { color: #ffb3b3; }
+.restore-row { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 4px; cursor: pointer; font-size: 13.5px; }
+.restore-row input { width: 17px; height: 17px; margin-top: 1px; accent-color: #7c5cff; flex: none; }
+.report-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 4px; font-size: 12.5px; }
+
+.tools-card { margin-top: 14px; }
+.tools-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 12px; }
+.tools-head h3 { margin: 0; }
+.tools-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+.tool-btn { flex: 1 1 200px; justify-content: center; }
+#toolResult { min-height: 18px; margin: 10px 0 0; }
+.startup-actions { display: inline-flex; gap: 10px; align-items: center; flex: none; }
+.startup-off .startup-name { opacity: .55; }
