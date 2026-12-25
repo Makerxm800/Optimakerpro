@@ -5,7 +5,11 @@
    (CSP is script-src 'self'), so this tiny file does that job. */
 (function () {
   "use strict";
-  window.__OPM_BOOTED = false;
+  // Re-running this script (double load) must not reset the booted flag
+  // or stack duplicate listeners/watchdogs after main.js has started.
+  if (window.__OPM_BOOT_GUARD) return;
+  window.__OPM_BOOT_GUARD = true;
+  if (typeof window.__OPM_BOOTED === "undefined") window.__OPM_BOOTED = false;
 
   function el(id) {
     return document.getElementById(id);
