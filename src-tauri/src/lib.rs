@@ -25,6 +25,10 @@ pub struct SysInner {
     pub disks: Mutex<Option<(Instant, Vec<system_info::DiskInfo>)>>,
     pub proc_count: Mutex<Option<(Instant, usize)>>,
     pub cpu_primed: AtomicBool,
+    // In-flight guards so a hung disk/process probe can't pile up a
+    // new stuck thread on every dashboard poll.
+    pub disks_refreshing: AtomicBool,
+    pub proc_refreshing: AtomicBool,
 }
 
 pub struct SysState {
@@ -47,6 +51,8 @@ pub fn run() {
                 disks: Mutex::new(None),
                 proc_count: Mutex::new(None),
                 cpu_primed: AtomicBool::new(false),
+                disks_refreshing: AtomicBool::new(false),
+                proc_refreshing: AtomicBool::new(false),
             }),
         })
         .invoke_handler(tauri::generate_handler![
