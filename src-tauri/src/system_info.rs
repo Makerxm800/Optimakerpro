@@ -80,10 +80,16 @@ fn snapshot(state: &SysState) -> SystemSnapshot {
     // samples). Prime it once, on this background thread, so the first
     // dashboard number is real instead of 0% or a spike.
     if !state.inner.cpu_primed.swap(true, Ordering::Relaxed) {
-        sys.refresh_cpu_usage();
+        // refresh_cpu_all populates the CPU list (brand/cores) as well
+        // as usage; usage-only refresh can leave cpu_cores at 0, which
+        // the UI rightly rejected as incomplete data.
+        sys.refresh_cpu_all();
         std::thread::sleep(Duration::from_millis(220));
     }
     sys.refresh_cpu_usage();
+    if sys.cpus().is_empty() {
+        sys.refresh_cpu_all();
+    }
     sys.refresh_memory();
 
     // Process enumeration is the expensive part of a refresh, so the

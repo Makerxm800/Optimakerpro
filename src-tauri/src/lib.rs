@@ -12,6 +12,7 @@ mod runtime;
 mod settings;
 mod startup;
 mod system_info;
+mod tools;
 mod updates;
 
 use std::sync::atomic::AtomicBool;
@@ -56,10 +57,12 @@ pub fn run() {
             system_info::top_processes,
             cleaner::scan_junk,
             cleaner::clean_junk,
+            cleaner::cancel_scan,
             boost::boost_memory,
             startup::list_startup,
             startup::set_launch_on_startup,
             startup::remove_startup_item,
+            startup::set_startup_enabled,
             game_mode::get_core_topology,
             game_mode::list_games,
             game_mode::add_game_from_path,
@@ -75,6 +78,12 @@ pub fn run() {
             optimize::reset_optimization,
             updates::check_for_updates,
             updates::install_update,
+            tools::create_restore_point,
+            tools::flush_dns,
+            tools::empty_recycle_bin,
+            tools::open_storage_settings,
+            tools::open_download_page,
+            tools::save_report,
         ])
         .setup(|app| {
             guard::spawn(app.handle().clone());
