@@ -979,6 +979,13 @@ pub struct TweakDef {
     pub needs_admin: bool,
     pub needs_restart: bool,
     pub keys: Vec<&'static str>,
+    /// Real expected impact 1 (tiny) .. 5 (biggest). Drives the
+    /// Recommended ordering — no invented FPS numbers anywhere.
+    pub impact: u8,
+    /// In the Recommended list (best first). Everything is in All.
+    pub recommended: bool,
+    /// Catalog generation for the Newest sort (2 = added in v1.2.3).
+    pub added: u32,
 }
 
 #[derive(Serialize, Clone)]
@@ -1000,6 +1007,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["HKCU\\Software\\Microsoft\\GameBar"],
+            impact: 4,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "game_dvr_off",
@@ -1011,6 +1021,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["HKCU\\System\\GameConfigStore", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR"],
+            impact: 5,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "power_plan_high",
@@ -1022,6 +1035,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["powercfg /getactivescheme"],
+            impact: 4,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "mouse_precision_off",
@@ -1033,6 +1049,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: true,
             keys: vec!["HKCU\\Control Panel\\Mouse"],
+            impact: 3,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "gpu_scheduling",
@@ -1044,6 +1063,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: true,
             needs_restart: true,
             keys: vec!["HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers"],
+            impact: 4,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "network_throttling",
@@ -1055,6 +1077,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: true,
             needs_restart: true,
             keys: vec!["HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile"],
+            impact: 3,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "system_responsiveness",
@@ -1066,6 +1091,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: true,
             needs_restart: true,
             keys: vec!["HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile"],
+            impact: 3,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "games_priority",
@@ -1077,6 +1105,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: true,
             needs_restart: true,
             keys: vec!["HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games"],
+            impact: 3,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "nagle_off",
@@ -1088,6 +1119,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: true,
             needs_restart: true,
             keys: vec!["HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces"],
+            impact: 2,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "animations_off",
@@ -1099,6 +1133,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: true,
             keys: vec!["HKCU\\Control Panel\\Desktop\\WindowMetrics", "HKCU\\Control Panel\\Desktop"],
+            impact: 2,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "startup_delay_off",
@@ -1110,6 +1147,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize"],
+            impact: 3,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "background_apps_off",
@@ -1121,6 +1161,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: true,
             keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications"],
+            impact: 3,
+            recommended: true,
+            added: 1,
         },
         TweakDef {
             id: "advertising_id_off",
@@ -1132,6 +1175,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo"],
+            impact: 1,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "input_personalization_off",
@@ -1143,6 +1189,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["HKCU\\InputPersonalization"],
+            impact: 1,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "tailored_experiences_off",
@@ -1154,6 +1203,9 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: false,
             needs_restart: false,
             keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy"],
+            impact: 1,
+            recommended: false,
+            added: 1,
         },
         TweakDef {
             id: "diagnostic_data_off",
@@ -1165,7 +1217,235 @@ pub fn catalog() -> Vec<TweakDef> {
             needs_admin: true,
             needs_restart: false,
             keys: vec!["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"],
+            impact: 1,
+            recommended: false,
+            added: 1,
         },
+        TweakDef {
+            id: "ultimate_performance",
+            category: "fps",
+            title: "Ultimate Performance power plan",
+            description: "Windows' hidden maximum-performance scheme — CPU stays ready, no idle downclocking mid-game.",
+            detail: "Activates the Ultimate Performance scheme (e9a42b02-…) via powercfg, duplicating it into existence first if Windows hides it. Your previous plan is snapshotted and Reset restores it exactly. Uses more power — best on desktop/plugged in.",
+            badge: "advanced",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["powercfg /setactive (Ultimate Performance)"],
+            impact: 5,
+            recommended: true,
+            added: 2,
+        },
+        TweakDef {
+            id: "core_parking_off",
+            category: "fps",
+            title: "Disable CPU core parking",
+            description: "Keeps all cores awake so threads never wait for a parked core to wake.",
+            detail: "Sets the current power plan's minimum unparked cores (CPMINCORES) to 100% on AC and battery via powercfg. Original values are snapshotted for Reset. Uses more power at idle.",
+            badge: "advanced",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["powercfg CPMINCORES=100"],
+            impact: 4,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "fso_global_off",
+            category: "fps",
+            title: "Fullscreen optimizations off (global)",
+            description: "Disables the borderless-fullscreen wrapper for every game — lower input latency.",
+            detail: "Sets HKCU\\System\\GameConfigStore → GameDVR_FSEBehaviorMode=2 and GameDVR_HonorUserFSEBehaviorMode=1. Applies to games launched after the change.",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["HKCU\\System\\GameConfigStore"],
+            impact: 4,
+            recommended: true,
+            added: 2,
+        },
+        TweakDef {
+            id: "win32_priority",
+            category: "fps",
+            title: "Foreground app priority",
+            description: "Gives the app in front (your game) a bigger share of CPU time slices.",
+            detail: "Sets HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl → Win32PrioritySeparation=38 (0x26: short, variable quanta with maximum foreground boost). Needs admin; restart recommended.",
+            badge: "advanced",
+            needs_admin: true,
+            needs_restart: true,
+            keys: vec!["HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl"],
+            impact: 4,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "visual_effects_performance",
+            category: "qol",
+            title: "Visual effects: performance mode",
+            description: "Turns off shadows, fading and taskbar animation so the desktop feels instant.",
+            detail: "Sets VisualFXSetting=2 (adjust for best performance) plus TaskbarAnimations=0 and DragFullWindows=0. Text stays smooth; only decorative effects go. Applies at next sign-in.",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: true,
+            keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects"],
+            impact: 3,
+            recommended: true,
+            added: 2,
+        },
+        TweakDef {
+            id: "transparency_off",
+            category: "qol",
+            title: "Disable transparency effects",
+            description: "Stops the acrylic blur behind windows and taskbar — frees GPU time.",
+            detail: "Sets HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize → EnableTransparency=0. Instant on most systems.",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"],
+            impact: 2,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "gamebar_panel_off",
+            category: "fps",
+            title: "Game Bar startup panel off",
+            description: "Stops the Game Bar panel popping up when a game launches.",
+            detail: "Sets HKCU\\Software\\Microsoft\\GameBar → ShowStartupPanel=0. Win+G still works when you ask for it.",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["HKCU\\Software\\Microsoft\\GameBar"],
+            impact: 2,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "usb_selective_suspend_off",
+            category: "network",
+            title: "USB selective suspend off",
+            description: "Stops Windows powering down USB devices — no mouse/keyboard/controller dropouts.",
+            detail: "Sets the current power plan's USB selective suspend to Disabled on AC and battery via powercfg. Original values are snapshotted for Reset.",
+            badge: "advanced",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["powercfg USB selective suspend=0"],
+            impact: 2,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "pcie_link_state_off",
+            category: "fps",
+            title: "PCIe link state power off",
+            description: "Keeps the GPU's PCIe link at full speed instead of power-saving states.",
+            detail: "Sets the current power plan's PCI Express Link State Power Management to Off on AC and battery via powercfg. Original values are snapshotted for Reset.",
+            badge: "advanced",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["powercfg PCIe ASPM=0"],
+            impact: 2,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "delivery_optimization_off",
+            category: "network",
+            title: "Delivery Optimization sharing off",
+            description: "Stops your PC uploading Windows Update files to other PCs in the background.",
+            detail: "Sets HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization → DODownloadMode=0 (HTTP only, no peer sharing). Your own updates still download normally. Needs admin.",
+            badge: "advanced",
+            needs_admin: true,
+            needs_restart: false,
+            keys: vec!["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"],
+            impact: 2,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "sysmain_off",
+            category: "qol",
+            title: "SysMain (Superfetch) off",
+            description: "Stops background preloading that causes disk/CPU spikes — best with an SSD.",
+            detail: "Sets the SysMain service start type to Disabled (HKLM\\SYSTEM\\CurrentControlSet\\Services\\SysMain → Start=4). On SSD systems prefetching mostly wastes cycles. Needs admin + restart. On a spinning hard drive, leave this off.",
+            badge: "advanced",
+            needs_admin: true,
+            needs_restart: true,
+            keys: vec!["HKLM\\SYSTEM\\CurrentControlSet\\Services\\SysMain"],
+            impact: 3,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "search_indexing_off",
+            category: "qol",
+            title: "Windows Search indexing off",
+            description: "Stops the indexer crawling your drive in the background during games.",
+            detail: "Sets the Windows Search service start type to Disabled (HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSearch → Start=4). File search still works, just slower. Needs admin + restart.",
+            badge: "advanced",
+            needs_admin: true,
+            needs_restart: true,
+            keys: vec!["HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSearch"],
+            impact: 3,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "activity_history_off",
+            category: "privacy",
+            title: "Activity history off",
+            description: "Stops Windows recording and uploading your app/file activity timeline.",
+            detail: "Sets HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System → EnableActivityFeed=0, PublishUserActivities=0, UploadUserActivities=0. Needs admin.",
+            badge: "advanced",
+            needs_admin: true,
+            needs_restart: false,
+            keys: vec!["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System"],
+            impact: 1,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "taskbar_end_task",
+            category: "qol",
+            title: "End task from taskbar",
+            description: "Right-click a taskbar icon to kill a frozen app instantly, no Task Manager trip.",
+            detail: "Sets HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings → TaskbarEndTask=1 (Windows 11).",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings"],
+            impact: 1,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "show_file_extensions",
+            category: "qol",
+            title: "Show file extensions",
+            description: "Always show .exe/.zip/.pdf in Explorer — safer and clearer.",
+            detail: "Sets HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced → HideFileExt=0.",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: false,
+            keys: vec!["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"],
+            impact: 1,
+            recommended: false,
+            added: 2,
+        },
+        TweakDef {
+            id: "classic_context_menu",
+            category: "qol",
+            title: "Classic right-click menu",
+            description: "Full Windows 10-style context menu in Explorer, no extra 'Show more options' click.",
+            detail: "Creates HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32 with an empty default value (Windows 11). Explorer restart or sign-in to apply; Reset removes it.",
+            badge: "safe",
+            needs_admin: false,
+            needs_restart: true,
+            keys: vec!["HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"],
+            impact: 1,
+            recommended: false,
+            added: 2,
+        },
+
     ]
 }
 
@@ -1339,6 +1619,93 @@ pub fn tweak_specs(id: &str) -> Vec<ValueSpec> {
             dw(0),
             None,
         )],
+        // Power-plan / powercfg-value tweaks: no registry specs, they are
+        // applied and snapshotted through powercfg (see below).
+        "ultimate_performance" | "core_parking_off" | "usb_selective_suspend_off"
+        | "pcie_link_state_off" => vec![],
+        "fso_global_off" => vec![
+            spec("HKCU", GAMECONFIG, "GameDVR_FSEBehaviorMode", dw(2), None),
+            spec("HKCU", GAMECONFIG, "GameDVR_HonorUserFSEBehaviorMode", dw(1), None),
+        ],
+        "win32_priority" => vec![spec(
+            "HKLM",
+            r"SYSTEM\CurrentControlSet\Control\PriorityControl",
+            "Win32PrioritySeparation",
+            dw(38),
+            dw(2),
+        )],
+        "visual_effects_performance" => vec![
+            spec(
+                "HKCU",
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects",
+                "VisualFXSetting",
+                dw(2),
+                None,
+            ),
+            spec(
+                "HKCU",
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "TaskbarAnimations",
+                dw(0),
+                dw(1),
+            ),
+            spec("HKCU", r"Control Panel\Desktop", "DragFullWindows", st("0"), st("1")),
+        ],
+        "transparency_off" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency",
+            dw(0),
+            dw(1),
+        )],
+        "gamebar_panel_off" => vec![spec("HKCU", GAMEBAR, "ShowStartupPanel", dw(0), dw(1))],
+        "delivery_optimization_off" => vec![spec(
+            "HKLM",
+            r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization",
+            "DODownloadMode",
+            dw(0),
+            None,
+        )],
+        "sysmain_off" => vec![spec(
+            "HKLM",
+            r"SYSTEM\CurrentControlSet\Services\SysMain",
+            "Start",
+            dw(4),
+            dw(2),
+        )],
+        "search_indexing_off" => vec![spec(
+            "HKLM",
+            r"SYSTEM\CurrentControlSet\Services\WSearch",
+            "Start",
+            dw(4),
+            dw(2),
+        )],
+        "activity_history_off" => vec![
+            spec("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\System", "EnableActivityFeed", dw(0), None),
+            spec("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\System", "PublishUserActivities", dw(0), None),
+            spec("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\System", "UploadUserActivities", dw(0), None),
+        ],
+        "taskbar_end_task" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings",
+            "TaskbarEndTask",
+            dw(1),
+            None,
+        )],
+        "show_file_extensions" => vec![spec(
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            "HideFileExt",
+            dw(0),
+            dw(1),
+        )],
+        "classic_context_menu" => vec![spec(
+            "HKCU",
+            r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32",
+            "",
+            st(""),
+            None,
+        )],
         _ => vec![],
     }
 }
@@ -1423,7 +1790,7 @@ pub fn write_hkcu_value(path: &str, name: &str, value: &Option<RegVal>) -> Resul
 #[cfg(windows)]
 fn run_powercfg(args: &str) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
-    let mut cmd = std::process::Command::new("powercfg.exe");
+    let mut cmd = crate::tools::hidden_command("powercfg.exe");
     cmd.raw_arg(args);
     // Bounded: a hung powercfg must not hang Scan PC / tweak states.
     let (ok, out) =
@@ -1439,6 +1806,105 @@ fn run_powercfg(args: &str) -> Result<String, String> {
 }
 
 pub const HIGH_PERF_GUID: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+pub const ULTIMATE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+
+/// Power-scheme tweaks (snapshotted via the active scheme GUID).
+pub fn is_power_scheme_tweak(id: &str) -> bool {
+    matches!(id, "power_plan_high" | "ultimate_performance")
+}
+
+/// powercfg value tweaks: (subgroup GUID, setting GUID, on, off).
+pub fn power_value_spec(id: &str) -> Option<(&'static str, &'static str, u32, u32)> {
+    match id {
+        // SUB_PROCESSOR / CPMINCORES: minimum unparked cores %.
+        "core_parking_off" => Some((
+            "54533251-82be-4824-96c1-47b60b740e00",
+            "ea062031-0e34-4ff1-9b6d-eb1059334028",
+            100,
+            10,
+        )),
+        // SUB_USB / selective suspend: 0 = disabled.
+        "usb_selective_suspend_off" => Some((
+            "2a737441-1930-4402-8d77-b2bebba308a3",
+            "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+            0,
+            1,
+        )),
+        // SUB_PCIEXPRESS / ASPM: 0 = off, 1 = moderate, 2 = maximum.
+        "pcie_link_state_off" => Some((
+            "501a4d13-42af-4429-9fd1-a8218c268e20",
+            "ee12f906-d277-404b-b6da-e5fa1a576df5",
+            0,
+            1,
+        )),
+        _ => None,
+    }
+}
+
+/// Parse `powercfg /query` output for the current AC/DC indexes.
+/// English labels first; falls back to the first two hex indexes in
+/// order (AC then DC) so localized Windows still parses.
+pub fn parse_power_query(out: &str) -> (Option<u32>, Option<u32>) {
+    let mut ac = None;
+    let mut dc = None;
+    let mut hexes: Vec<u32> = Vec::new();
+    for line in out.lines() {
+        let Some(pos) = line.find("0x") else { continue };
+        let hex: String = line[pos + 2..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .collect();
+        let Ok(v) = u32::from_str_radix(&hex, 16) else {
+            continue;
+        };
+        hexes.push(v);
+        let upper = line.to_uppercase();
+        if upper.contains(" AC ") || upper.contains("AC POWER") {
+            ac = Some(v);
+        } else if upper.contains(" DC ") || upper.contains("DC POWER") {
+            dc = Some(v);
+        }
+    }
+    if ac.is_none() {
+        ac = hexes.first().copied();
+    }
+    if dc.is_none() {
+        dc = hexes.get(1).copied();
+    }
+    (ac, dc)
+}
+
+#[cfg(windows)]
+pub fn read_power_value(id: &str) -> (Option<u32>, Option<u32>) {
+    let Some((sub, setting, _, _)) = power_value_spec(id) else {
+        return (None, None);
+    };
+    match run_powercfg(&format!("/query SCHEME_CURRENT {sub} {setting}")) {
+        Ok(out) => parse_power_query(&out),
+        Err(_) => (None, None),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_power_value(_id: &str) -> (Option<u32>, Option<u32>) {
+    (None, None)
+}
+
+#[cfg(windows)]
+pub fn set_power_value(id: &str, ac: u32, dc: u32) -> Result<(), String> {
+    let Some((sub, setting, _, _)) = power_value_spec(id) else {
+        return Err(format!("Unknown power tweak: {id}"));
+    };
+    run_powercfg(&format!("/setacvalueindex SCHEME_CURRENT {sub} {setting} {ac}"))?;
+    run_powercfg(&format!("/setdcvalueindex SCHEME_CURRENT {sub} {setting} {dc}"))?;
+    run_powercfg("/setactive SCHEME_CURRENT")?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn set_power_value(_id: &str, _ac: u32, _dc: u32) -> Result<(), String> {
+    Err("Power settings are Windows-only".to_string())
+}
 pub const BALANCED_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
 
 #[cfg(windows)]
@@ -1462,13 +1928,12 @@ pub fn set_power_scheme(guid: &str) -> Result<(), String> {
         Err(first) => {
             // The High Performance scheme is hidden on some installs:
             // duplicate it into existence, then activate.
-            if guid.eq_ignore_ascii_case(HIGH_PERF_GUID) {
-                let _ = run_powercfg(&format!("/duplicatescheme {}", HIGH_PERF_GUID));
+            if guid.eq_ignore_ascii_case(HIGH_PERF_GUID)
+                || guid.eq_ignore_ascii_case(ULTIMATE_GUID)
+            {
+                let _ = run_powercfg(&format!("/duplicatescheme {}", guid));
                 run_powercfg(&format!("/setactive {}", guid)).map(|_| ()).map_err(|_| {
-                    format!(
-                        "Windows refused the High Performance power plan ({})",
-                        first
-                    )
+                    format!("Windows refused that power plan ({})", first)
                 })
             } else {
                 Err(first)
@@ -1558,7 +2023,7 @@ pub fn import_elevated(script: &RegScript) -> Result<(), String> {
         "Start-Process reg -ArgumentList 'import \"{}\"' -Verb RunAs -Wait",
         path.display().to_string().replace('\'', "''")
     );
-    let mut cmd = std::process::Command::new("powershell");
+    let mut cmd = crate::tools::hidden_command("powershell");
     cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_command]);
     // The user may take a while on the UAC prompt, but not forever.
     let result = crate::tools::run_with_timeout(cmd, std::time::Duration::from_secs(180));
@@ -1581,6 +2046,13 @@ fn apply_one(id: &str, enable: bool, script: &mut RegScript) -> Result<(), Strin
     if id == "power_plan_high" {
         return set_power_scheme(if enable { HIGH_PERF_GUID } else { BALANCED_GUID });
     }
+    if id == "ultimate_performance" {
+        return set_power_scheme(if enable { ULTIMATE_GUID } else { BALANCED_GUID });
+    }
+    if let Some((_, _, on, off)) = power_value_spec(id) {
+        let v = if enable { on } else { off };
+        return set_power_value(id, v, v);
+    }
     let specs = tweak_specs(id);
     if specs.is_empty() {
         return Err(format!("Unknown tweak: {}", id));
@@ -1597,159 +2069,31 @@ fn apply_one(id: &str, enable: bool, script: &mut RegScript) -> Result<(), Strin
 }
 
 #[cfg(windows)]
-fn read_u32_hkcu(path: &str, value: &str) -> Option<u32> {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(path, KEY_READ)
-        .ok()?
-        .get_value::<u32, _>(value)
-        .ok()
-}
-
-#[cfg(windows)]
-fn read_string_hkcu(path: &str, value: &str) -> Option<String> {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(path, KEY_READ)
-        .ok()?
-        .get_value::<String, _>(value)
-        .ok()
-}
-
-#[cfg(windows)]
-fn read_u32_hklm(path: &str, value: &str) -> Option<u32> {
-    RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(path, KEY_READ)
-        .ok()?
-        .get_value::<u32, _>(value)
-        .ok()
-}
-
-#[cfg(windows)]
-fn read_string_hklm(path: &str, value: &str) -> Option<String> {
-    RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(path, KEY_READ)
-        .ok()?
-        .get_value::<String, _>(value)
-        .ok()
-}
-
-#[cfg(windows)]
-fn active_power_scheme_is_high() -> bool {
-    if let Ok(out) = run_powercfg("/getactivescheme") {
-        out.to_lowercase()
-            .contains("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
-    } else {
-        false
-    }
-}
-
-#[cfg(windows)]
 pub(crate) fn tweak_active(id: &str) -> bool {
-    match id {
-        "windows_game_mode" => read_u32_hkcu(r"Software\Microsoft\GameBar", "AutoGameModeEnabled")
-            .map(|v| v != 0)
-            .unwrap_or(true),
-        "game_dvr_off" => {
-            read_u32_hkcu(r"System\GameConfigStore", "GameDVR_Enabled") == Some(0)
-                && read_u32_hkcu(
-                    r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
-                    "AppCaptureEnabled",
-                )
-                .map(|v| v == 0)
-                .unwrap_or(true)
-        }
-        "power_plan_high" => active_power_scheme_is_high(),
-        "mouse_precision_off" => {
-            read_string_hkcu(r"Control Panel\Mouse", "MouseSpeed").map(|v| v == "0").unwrap_or(false)
-        }
-        "gpu_scheduling" => {
-            read_u32_hklm(r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode") == Some(2)
-        }
-        "network_throttling" => {
-            read_u32_hklm(
-                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
-                "NetworkThrottlingIndex",
-            ) == Some(0xffffffff)
-        }
-        "system_responsiveness" => {
-            read_u32_hklm(
-                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
-                "SystemResponsiveness",
-            ) == Some(10)
-        }
-        "games_priority" => {
-            let path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
-            read_u32_hklm(path, "Priority") == Some(6)
-                && read_string_hklm(path, "Scheduling Category")
-                    .map(|v| v.eq_ignore_ascii_case("high"))
-                    .unwrap_or(false)
-        }
-        "nagle_off" => {
-            // Active only when EVERY interface has both values — "any"
-            // used to report success after a partial apply.
-            if let Ok(interfaces) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
-                r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces",
-                KEY_READ,
-            ) {
-                let subs: Vec<String> = interfaces.enum_keys().flatten().collect();
-                if subs.is_empty() {
-                    return false;
-                }
-                return subs.iter().all(|sub| {
-                    interfaces
-                        .open_subkey_with_flags(sub, KEY_READ)
-                        .map(|key| {
-                            key.get_value::<u32, _>("TCPNoDelay").ok() == Some(1)
-                                && key.get_value::<u32, _>("TcpAckFrequency").ok() == Some(1)
-                        })
-                        .unwrap_or(false)
-                });
-            }
-            false
-        }
-        "animations_off" => {
-            read_string_hkcu(r"Control Panel\Desktop\WindowMetrics", "MinAnimate")
-                .map(|v| v == "0")
-                .unwrap_or(false)
-        }
-        "startup_delay_off" => {
-            read_u32_hkcu(
-                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
-                "StartupDelayInMSec",
-            ) == Some(0)
-        }
-        "background_apps_off" => {
-            read_u32_hkcu(
-                r"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
-                "GlobalUserDisabled",
-            ) == Some(1)
-        }
-        "advertising_id_off" => {
-            read_u32_hkcu(
-                r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
-                "Enabled",
-            )
-            .map(|v| v == 0)
-            .unwrap_or(false)
-        }
-        "input_personalization_off" => {
-            read_u32_hkcu("InputPersonalization", "RestrictImplicitTextCollection") == Some(1)
-        }
-        "tailored_experiences_off" => {
-            read_u32_hkcu(
-                r"Software\Microsoft\Windows\CurrentVersion\Privacy",
-                "TailoredExperiencesWithDiagnosticDataEnabled",
-            )
-            .map(|v| v == 0)
-            .unwrap_or(false)
-        }
-        "diagnostic_data_off" => {
-            read_u32_hklm(
-                r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
-                "AllowTelemetry",
-            ) == Some(0)
-        }
-        _ => false,
+    // Truth from readback, never from a saved flag: a toggle shows On
+    // only when every value it writes is really there. Fresh install =
+    // values absent = every toggle Off, exactly as the user asked.
+    if id == "power_plan_high" {
+        return current_power_scheme_guid()
+            .map(|g| g.eq_ignore_ascii_case(HIGH_PERF_GUID))
+            .unwrap_or(false);
     }
+    if id == "ultimate_performance" {
+        return current_power_scheme_guid()
+            .map(|g| g.eq_ignore_ascii_case(ULTIMATE_GUID))
+            .unwrap_or(false);
+    }
+    if let Some((_, _, on, _)) = power_value_spec(id) {
+        let (ac, _dc) = read_power_value(id);
+        return ac == Some(on);
+    }
+    let specs = tweak_specs(id);
+    if specs.is_empty() {
+        return false;
+    }
+    specs
+        .iter()
+        .all(|sp| read_reg_value(sp.hive, sp.path, &sp.name) == sp.on)
 }
 
 #[cfg(not(windows))]
@@ -1779,7 +2123,15 @@ pub(crate) fn set_tweaks_impl(ids: Vec<String>, enabled: bool) -> Result<Vec<Twe
     let mut errors: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut admin_ids: Vec<String> = Vec::new();
 
-    for id in &ids {
+    // Power schemes last (Ultimate after High Performance) so when
+    // both are ticked the stronger plan is the one left active.
+    let mut ordered: Vec<String> = ids.to_vec();
+    ordered.sort_by_key(|id| match id.as_str() {
+        "power_plan_high" => 1,
+        "ultimate_performance" => 2,
+        _ => 0,
+    });
+    for id in &ordered {
         let Some(def) = defs.iter().find(|d| d.id == *id) else {
             errors.insert(id.clone(), format!("Unknown tweak: {id}"));
             continue;
@@ -1867,13 +2219,15 @@ pub async fn set_game_mode(mode: String) -> Result<Vec<TweakState>, String> {
 
 fn set_game_mode_blocking(mode: String) -> Result<Vec<TweakState>, String> {
     let ids: Vec<String> = match mode.as_str() {
-        "balanced" => vec!["windows_game_mode".into(), "game_dvr_off".into()],
+        "balanced" => vec!["windows_game_mode".into(), "game_dvr_off".into(), "fso_global_off".into()],
         "performance" => vec![
             "windows_game_mode".into(),
             "game_dvr_off".into(),
-            "power_plan_high".into(),
+            "fso_global_off".into(),
+            "ultimate_performance".into(),
             "startup_delay_off".into(),
             "background_apps_off".into(),
+            "visual_effects_performance".into(),
         ],
         "custom" => Vec::new(),
         other => return Err(format!("Unknown mode: {}", other)),
@@ -1939,12 +2293,13 @@ mod tests {
     }
 
     #[test]
-    fn every_catalog_tweak_has_specs_or_is_power_plan() {
+    fn every_catalog_tweak_has_specs_or_is_power() {
         for def in catalog() {
-            if def.id == "power_plan_high" {
-                assert!(tweak_specs(def.id).is_empty());
+            if is_power_scheme_tweak(def.id) || power_value_spec(def.id).is_some() {
+                assert!(tweak_specs(def.id).is_empty(), "{}", def.id);
                 continue;
             }
+            assert!((1..=5).contains(&def.impact), "{}", def.id);
             #[cfg(not(windows))]
             if def.id == "nagle_off" {
                 continue; // interface list only exists on Windows
@@ -1962,6 +2317,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn catalog_ids_unique_and_recommended_subset() {
+        let cat = catalog();
+        let mut ids: Vec<&str> = cat.iter().map(|d| d.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), cat.len(), "duplicate tweak ids");
+        assert!(cat.len() >= 32, "premium catalog, got {}", cat.len());
+        let rec: Vec<_> = cat.iter().filter(|d| d.recommended).collect();
+        assert!(!rec.is_empty() && rec.len() < cat.len());
+        assert!(cat.iter().any(|d| d.added == 2), "newest sort needs new tweaks");
+    }
+
+    #[test]
+    fn power_query_parses_ac_dc_indexes() {
+        let out = "Power Setting GUID: x\n  Current AC Power Setting Index: 0x00000064\n  Current DC Power Setting Index: 0x0000000a\n";
+        assert_eq!(parse_power_query(out), (Some(100), Some(10)));
+        // Localized labels: order fallback.
+        let out2 = "Index: 0x00000000\nIndex: 0x00000001\n";
+        assert_eq!(parse_power_query(out2), (Some(0), Some(1)));
+        assert_eq!(parse_power_query("nothing"), (None, None));
     }
 
     #[test]

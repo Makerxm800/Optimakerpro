@@ -264,6 +264,52 @@ pub async fn get_system_info(state: State<'_, SysState>) -> Result<SystemSnapsho
 pub struct ProcInfo {
     pub name: String,
     pub memory_bytes: u64,
+    /// How many processes were aggregated into this row (chrome.exe ×12).
+    pub instances: u32,
+    /// Real exe path, for the app icon + tooltip. Empty when unknown.
+    pub exe_path: String,
+    /// Share of total RAM, percent.
+    pub mem_share_pct: f32,
+}
+
+/// Aggregate processes by exe (falling back to name): one row per app
+/// with summed memory and an instance count, biggest first.
+pub fn aggregate_processes(
+    raw: Vec<(String, String, u64)>,
+    total_mem: u64,
+    limit: usize,
+) -> Vec<ProcInfo> {
+    let mut by_key: std::collections::HashMap<String, ProcInfo> = std::collections::HashMap::new();
+    for (name, exe_path, memory) in raw {
+        let key = if exe_path.is_empty() {
+            name.to_lowercase()
+        } else {
+            exe_path.to_lowercase()
+        };
+        let entry = by_key.entry(key).or_insert_with(|| ProcInfo {
+            name: name.clone(),
+            memory_bytes: 0,
+            instances: 0,
+            exe_path: exe_path.clone(),
+            mem_share_pct: 0.0,
+        });
+        entry.memory_bytes = entry.memory_bytes.saturating_add(memory);
+        entry.instances += 1;
+        if entry.exe_path.is_empty() && !exe_path.is_empty() {
+            entry.exe_path = exe_path;
+        }
+    }
+    let mut list: Vec<ProcInfo> = by_key.into_values().collect();
+    for p in list.iter_mut() {
+        p.mem_share_pct = if total_mem > 0 {
+            (p.memory_bytes as f64 / total_mem as f64 * 100.0) as f32
+        } else {
+            0.0
+        };
+    }
+    list.sort_by_key(|a| std::cmp::Reverse(a.memory_bytes));
+    list.truncate(limit);
+    list
 }
 
 #[tauri::command]
@@ -278,19 +324,46 @@ pub async fn top_processes(
         if let Ok(mut cache) = inner.proc_count.lock() {
             *cache = Some((Instant::now(), sys.processes().len()));
         }
+        sys.refresh_memory();
+        let total_mem = sys.total_memory();
         let limit = limit.unwrap_or(8).min(20);
-        let mut list: Vec<ProcInfo> = sys
+        let raw: Vec<(String, String, u64)> = sys
             .processes()
             .values()
-            .map(|p| ProcInfo {
-                name: p.name().to_string_lossy().to_string(),
-                memory_bytes: p.memory(),
+            .map(|p| {
+                (
+                    p.name().to_string_lossy().to_string(),
+                    p.exe()
+                        .map(|e| e.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                    p.memory(),
+                )
             })
             .collect();
-        list.sort_by_key(|a| std::cmp::Reverse(a.memory_bytes));
-        list.truncate(limit);
-        list
+        aggregate_processes(raw, total_mem, limit)
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_processes_aggregate_with_instances_and_share() {
+        let raw = vec![
+            ("chrome.exe".into(), r"C:\Chrome\chrome.exe".into(), 300),
+            ("chrome.exe".into(), r"c:\chrome\CHROME.EXE".into(), 200),
+            ("steam.exe".into(), r"C:\Steam\steam.exe".into(), 400),
+            ("mystery".into(), String::new(), 100),
+        ];
+        let list = aggregate_processes(raw, 1000, 8);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].name, "chrome.exe");
+        assert_eq!(list[0].memory_bytes, 500);
+        assert_eq!(list[0].instances, 2);
+        assert!((list[0].mem_share_pct - 50.0).abs() < 0.01);
+        assert_eq!(list[1].instances, 1);
+    }
 }

@@ -159,7 +159,59 @@
     return lines.join("\n");
   }
 
-  const api = { fmtBytes, computeHealthScore, summarizeScanParts, junkTotals, buildReport };
+  /* Optimizations lists: Recommended (curated, best first) vs All
+     (complete catalog, nothing dropped), category filter, and sort.
+     Recommended/Impact order by real impact then safe-first; Newest
+     puts the latest catalog additions first; Name is A-Z. */
+  function sortTweaks(catalog, opts) {
+    const { view = "recommended", sort = "recommended", category = "all" } = opts || {};
+    let items = (catalog || []).filter(
+      (d) => category === "all" || d.category === category
+    );
+    if (view === "recommended") items = items.filter((d) => d.recommended);
+    const byImpact = (a, b) =>
+      (b.impact || 0) - (a.impact || 0) ||
+      (a.badge === b.badge ? 0 : a.badge === "safe" ? -1 : 1) ||
+      a.title.localeCompare(b.title);
+    const sorted = items.slice();
+    if (sort === "name") sorted.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sort === "newest")
+      sorted.sort((a, b) => (b.added || 0) - (a.added || 0) || byImpact(a, b));
+    else sorted.sort(byImpact); // recommended + impact
+    return sorted;
+  }
+
+  /* Fresh install: every toggle OFF, nothing pre-selected. */
+  function freshDefaults() {
+    return {
+      autoMemoryBoost: false,
+      autoCleanup: false,
+      silentMode: false,
+      launchOnStartup: false,
+      reduceAnimations: false,
+      restorePointFirst: false,
+      confirmBeforeClean: false,
+      selectedTweaks: [],
+      theme: "device",
+    };
+  }
+
+  /* Resolve the theme setting to what actually renders. */
+  function resolveTheme(setting, systemPrefersDark) {
+    if (setting === "light" || setting === "dark") return setting;
+    return systemPrefersDark ? "dark" : "light"; // device
+  }
+
+  const api = {
+    fmtBytes,
+    computeHealthScore,
+    summarizeScanParts,
+    junkTotals,
+    buildReport,
+    sortTweaks,
+    freshDefaults,
+    resolveTheme,
+  };
   global.OPMLogic = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -6,6 +6,7 @@ mod cleaner;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod game_mode;
 mod guard;
+mod icons;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod optimize;
 mod runtime;
@@ -90,6 +91,7 @@ pub fn run() {
             tools::open_storage_settings,
             tools::open_download_page,
             tools::save_report,
+            icons::get_icons,
         ])
         .setup(|app| {
             guard::spawn(app.handle().clone());
