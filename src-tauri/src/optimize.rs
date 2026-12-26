@@ -34,6 +34,17 @@ pub struct OptimizeState {
     pub entries: Vec<SnapshotEntry>,
     /// Original power scheme GUID, when the power-plan tweak is included.
     pub power_scheme: Option<String>,
+    /// Original powercfg values (core parking / USB / PCIe), restored
+    /// exactly by Reset.
+    #[serde(default)]
+    pub power_values: Vec<PowerValueSnapshot>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PowerValueSnapshot {
+    pub tweak_id: String,
+    pub ac: Option<u32>,
+    pub dc: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -92,15 +103,27 @@ fn snapshot_for(state: &mut OptimizeState, ids: &[String]) {
                 original: crate::game_mode::read_reg_value(spec.hive, spec.path, &spec.name),
             });
         }
-        if id == "power_plan_high" && state.power_scheme.is_none() {
+        if crate::game_mode::is_power_scheme_tweak(id) && state.power_scheme.is_none() {
             state.power_scheme = crate::game_mode::current_power_scheme_guid();
+        }
+        if crate::game_mode::power_value_spec(id).is_some()
+            && !state.power_values.iter().any(|v| v.tweak_id == *id)
+        {
+            let (ac, dc) = crate::game_mode::read_power_value(id);
+            state.power_values.push(PowerValueSnapshot {
+                tweak_id: id.clone(),
+                ac,
+                dc,
+            });
         }
     }
 }
 
 #[tauri::command]
-pub fn get_optimize_state() -> OptimizeState {
-    load_state()
+pub async fn get_optimize_state() -> Result<OptimizeState, String> {
+    tauri::async_runtime::spawn_blocking(load_state)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -261,9 +284,29 @@ fn reset_optimization_impl() -> Result<ResetResult, String> {
         }
     }
 
+    // Restore snapshotted powercfg values exactly (AC and DC).
+    let mut remaining_power: Vec<PowerValueSnapshot> = Vec::new();
+    for snap in state.power_values.drain(..) {
+        let Some((_, _, _, off)) = crate::game_mode::power_value_spec(&snap.tweak_id) else {
+            continue;
+        };
+        let ac = snap.ac.unwrap_or(off);
+        let dc = snap.dc.unwrap_or(off);
+        match crate::game_mode::set_power_value(&snap.tweak_id, ac, dc) {
+            Ok(()) => {
+                restored += 1;
+            }
+            Err(e) => {
+                failures.push(format!("{}: {}", snap.tweak_id, e));
+                remaining_power.push(snap);
+            }
+        }
+    }
+
     if failures.is_empty() {
         state = OptimizeState::default();
     } else {
+        state.power_values = remaining_power;
         // Keep only what could not be restored, so Reset can be retried
         // and the toggle keeps telling the truth.
         state.entries = remaining;
@@ -321,12 +364,18 @@ mod tests {
                 },
             ],
             power_scheme: Some("381b4222-f694-41f0-9685-ff5bb260df2e".to_string()),
+            power_values: vec![PowerValueSnapshot {
+                tweak_id: "core_parking_off".to_string(),
+                ac: Some(10),
+                dc: Some(5),
+            }],
         };
         let json = serde_json::to_string(&state).unwrap();
         let back: OptimizeState = serde_json::from_str(&json).unwrap();
         assert_eq!(back.entries, state.entries);
         assert_eq!(back.tweak_ids, state.tweak_ids);
         assert_eq!(back.power_scheme, state.power_scheme);
+        assert_eq!(back.power_values, state.power_values);
         assert!(back.applied);
     }
 

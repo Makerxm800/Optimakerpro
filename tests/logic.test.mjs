@@ -103,3 +103,45 @@ test("report contains per-category errors and no invented data", () => {
   assert.match(text, /Recycle Bin.*Folder not found/);
   assert.match(text, /Optimization: OFF/);
 });
+
+const catalogFixture = [
+  { id: "a", title: "Alpha", category: "fps", badge: "safe", impact: 2, recommended: true, added: 1 },
+  { id: "b", title: "Beta", category: "fps", badge: "advanced", impact: 5, recommended: true, added: 2 },
+  { id: "c", title: "Gamma", category: "privacy", badge: "safe", impact: 1, recommended: false, added: 2 },
+  { id: "d", title: "Delta", category: "network", badge: "safe", impact: 5, recommended: false, added: 1 },
+];
+
+test("recommended list is curated best-first, all list drops nothing", () => {
+  const rec = logic.sortTweaks(catalogFixture, { view: "recommended", sort: "recommended", category: "all" });
+  assert.deepEqual(rec.map((d) => d.id), ["b", "a"]);
+  const all = logic.sortTweaks(catalogFixture, { view: "all", sort: "impact", category: "all" });
+  assert.equal(all.length, 4);
+  assert.deepEqual(all.map((d) => d.id), ["d", "b", "a", "c"]); // impact, safe-first tiebreak
+});
+
+test("newest and name sorts, category filter works with both lists", () => {
+  const newest = logic.sortTweaks(catalogFixture, { view: "all", sort: "newest", category: "all" });
+  assert.deepEqual(newest.map((d) => d.id), ["b", "c", "d", "a"]);
+  const name = logic.sortTweaks(catalogFixture, { view: "all", sort: "name", category: "all" });
+  assert.deepEqual(name.map((d) => d.title), ["Alpha", "Beta", "Delta", "Gamma"]);
+  const fps = logic.sortTweaks(catalogFixture, { view: "recommended", sort: "recommended", category: "fps" });
+  assert.deepEqual(fps.map((d) => d.id), ["b", "a"]);
+  const none = logic.sortTweaks(catalogFixture, { view: "recommended", sort: "recommended", category: "privacy" });
+  assert.equal(none.length, 0);
+});
+
+test("fresh install defaults: every toggle off, nothing pre-selected", () => {
+  const d = logic.freshDefaults();
+  for (const [k, v] of Object.entries(d)) {
+    if (typeof v === "boolean") assert.equal(v, false, k);
+  }
+  assert.deepEqual(d.selectedTweaks, []);
+});
+
+test("theme resolution: light/dark explicit, device follows system", () => {
+  assert.equal(logic.resolveTheme("light", true), "light");
+  assert.equal(logic.resolveTheme("dark", false), "dark");
+  assert.equal(logic.resolveTheme("device", true), "dark");
+  assert.equal(logic.resolveTheme("device", false), "light");
+  assert.equal(logic.resolveTheme(undefined, true), "dark");
+});

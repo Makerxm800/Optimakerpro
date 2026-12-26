@@ -65,12 +65,14 @@ pub fn version_from_tag(tag: &str) -> Option<String> {
 }
 
 /// Fallback check against the public GitHub releases API using the
-/// system curl (present on Windows 10+, macOS and most Linux). This is
+/// system curl, spawned hidden (CREATE_NO_WINDOW) so checking for
+/// updates never flashes a command window — it only checks, and the
+/// result is shown inside the app. (present on Windows 10+, macOS and most Linux). This is
 /// what keeps "Check for updates" honest when no signed update feed
 /// (latest.json) has been published: it reports the real latest
 /// release and sends the user to the download page.
 fn github_latest() -> Result<(String, String, Option<String>), String> {
-    let mut cmd = std::process::Command::new("curl");
+    let mut cmd = crate::tools::hidden_command("curl");
     cmd.args([
         "-sL",
         "--max-time",

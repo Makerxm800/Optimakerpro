@@ -19,7 +19,7 @@
 
 /* Single source for the version shown in preview/demo strings.
    Keep in sync with package.json, Cargo.toml and tauri.conf.json. */
-const APP_VERSION = "1.2.2";
+const APP_VERSION = "1.2.3";
 
 const T = (typeof window !== "undefined" && window.__TAURI__) || null;
 // Only treat Tauri as available when the IPC surface is actually present —
@@ -50,6 +50,11 @@ const state = {
   topology: null,
   mode: "balanced",
   gameCat: "all",
+  tweakView: "recommended",
+  tweakSort: "recommended",
+  iconCache: {},
+  busyTweaks: new Set(),
+  busySettings: new Set(),
   runningGame: null,
   // Settings overlay
   settingsOpen: false,
@@ -80,8 +85,9 @@ function loadJSON(key, fallback) {
 function saveJSON(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
 }
 
@@ -290,11 +296,32 @@ function summarizeTweakResults(states, enabling, fallbackTitle = "") {
    Modal
    ============================================================ */
 
+function motionMs(ms) {
+  return document.body.classList.contains("no-anim") ? 0 : ms;
+}
+
+/* Popups animate OUT the same way they animate in — they used to
+   vanish instantly on close. */
+function closeWithAnimation(overlay, done) {
+  if (!overlay || overlay.classList.contains("hidden")) {
+    done && done();
+    return;
+  }
+  if (overlay.classList.contains("closing")) return;
+  overlay.classList.add("closing");
+  setTimeout(() => {
+    overlay.classList.remove("closing");
+    overlay.classList.add("hidden");
+    done && done();
+  }, motionMs(220));
+}
+
 function openModal(html) {
   const overlay = $("#modalOverlay");
   const box = $("#modalBox");
   box.innerHTML = `<button class="modal-close" aria-label="Close">✕</button>${html}`;
-  overlay.classList.remove("hidden");
+  overlay.classList.remove("hidden", "closing");
+  void overlay.offsetWidth; // restart the open animation cleanly
   box.querySelector(".modal-close").addEventListener("click", closeModal);
   overlay.onclick = (e) => {
     if (e.target === overlay) closeModal();
@@ -304,9 +331,10 @@ function openModal(html) {
 }
 
 function closeModal() {
-  $("#modalOverlay").classList.add("hidden");
-  $("#modalBox").innerHTML = "";
   document.removeEventListener("keydown", escClose);
+  closeWithAnimation($("#modalOverlay"), () => {
+    $("#modalBox").innerHTML = "";
+  });
 }
 
 function escClose(e) {
@@ -346,52 +374,59 @@ const demoSettings = {
   launchOnStartup: false,
   reduceAnimations: false,
   gameMode: "balanced",
+  theme: "device",
+  textSize: "normal",
+  tweakView: "recommended",
+  tweakSort: "recommended",
+  tweakCategory: "all",
+  selectedTweaks: [],
+  restorePointFirst: false,
+  confirmBeforeClean: false,
 };
 
 const demoCatalog = [
-  { id: "windows_game_mode", category: "fps", title: "Windows Game Mode", description: "Lets Windows prioritise the game you're playing and pause background work.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\Software\\Microsoft\\GameBar"], detail: "Sets AutoGameModeEnabled=1 and AllowAutoGameMode=1 so the foreground game gets CPU and memory priority." },
-  { id: "game_dvr_off", category: "fps", title: "Disable Game DVR recording", description: "Stops Windows from silently recording gameplay in the background.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\System\\GameConfigStore", "HKCU\\...\\GameDVR"], detail: "The background clip recorder (Win+G) stops consuming GPU time." },
-  { id: "power_plan_high", category: "fps", title: "High performance power plan", description: "Switches Windows to the High Performance plan so the CPU doesn't idle down mid-game.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["powercfg /getactivescheme"], detail: "Applies instantly — no restart needed. Deactivating switches back to Balanced." },
-  { id: "mouse_precision_off", category: "fps", title: "Disable mouse acceleration", description: "Turns off 'Enhance pointer precision' for 1:1 mouse movements — essential for aim.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\Control Panel\\Mouse"], detail: "Applies at your next sign-in." },
-  { id: "gpu_scheduling", category: "fps", title: "Hardware-accelerated GPU scheduling", description: "Hands GPU scheduling to a dedicated processor for lower latency (restart required).", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers"], detail: "Needs administrator approval (UAC) and a full restart." },
-  { id: "network_throttling", category: "network", title: "Disable network throttling", description: "Stops Windows from capping network traffic while multimedia plays.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\...\\Multimedia\\SystemProfile"], detail: "Removes the 10 packets/ms cap Windows applies while media plays." },
-  { id: "system_responsiveness", category: "network", title: "System responsiveness for games", description: "Reserves fewer CPU cycles for background tasks (20% → 10%).", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\...\\Multimedia\\SystemProfile"], detail: "Gives games more CPU headroom." },
-  { id: "games_priority", category: "network", title: "Games task priority", description: "Raises CPU/GPU priority and I/O bandwidth for the 'Games' scheduling class.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\...\\SystemProfile\\Tasks\\Games"], detail: "Priority=6, Scheduling Category=High, SFIO Priority=High." },
-  { id: "nagle_off", category: "network", title: "Disable Nagle's algorithm", description: "Sends small packets immediately instead of batching — can shave ping in some games.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\...\\Tcpip\\Parameters\\Interfaces"], detail: "Effect varies by game; most noticeable in older titles." },
-  { id: "animations_off", category: "qol", title: "Reduce window animations", description: "Disables minimise/restore animations and shortens menu delays.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\Control Panel\\Desktop\\WindowMetrics"], detail: "Makes the desktop feel snappier." },
-  { id: "startup_delay_off", category: "qol", title: "Remove startup app delay", description: "Removes Windows' staged delay when launching startup apps after sign-in.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\Explorer\\Serialize"], detail: "Your startup apps launch immediately." },
-  { id: "background_apps_off", category: "qol", title: "Disable background apps", description: "Stops store apps from running in the background when you're not using them.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\...\\BackgroundAccessApplications"], detail: "More CPU and RAM headroom for games." },
-  { id: "advertising_id_off", category: "privacy", title: "Disable advertising ID", description: "Stops Windows from generating an ad-tracking ID for apps.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\AdvertisingInfo"], detail: "No performance impact — just less tracking." },
-  { id: "input_personalization_off", category: "privacy", title: "Disable typing personalisation", description: "Stops Windows collecting your typing and inking history in the background.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\InputPersonalization"], detail: "Slightly less background chatter." },
-  { id: "tailored_experiences_off", category: "privacy", title: "Disable tailored experiences", description: "Stops Windows using diagnostic data to personalise tips and ads.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\Privacy"], detail: "Instant, no restart." },
-  { id: "diagnostic_data_off", category: "privacy", title: "Diagnostic data to minimum", description: "Sets the diagnostic data policy to the lowest level Windows allows.", badge: "advanced", needs_admin: true, needs_restart: false, keys: ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"], detail: "Needs administrator approval (UAC)." },
+  { id: "windows_game_mode", category: "fps", title: "Windows Game Mode", description: "Lets Windows prioritise the game you're playing and pause background work.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\Software\\Microsoft\\GameBar"], detail: "Sets AutoGameModeEnabled=1 and AllowAutoGameMode=1 so the foreground game gets CPU and memory priority.", impact: 4, recommended: true, added: 1 },
+  { id: "game_dvr_off", category: "fps", title: "Disable Game DVR recording", description: "Stops Windows from silently recording gameplay in the background.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\System\\GameConfigStore", "HKCU\\...\\GameDVR"], detail: "The background clip recorder (Win+G) stops consuming GPU time.", impact: 5, recommended: true, added: 1 },
+  { id: "power_plan_high", category: "fps", title: "High performance power plan", description: "Switches Windows to the High Performance plan so the CPU doesn't idle down mid-game.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["powercfg /getactivescheme"], detail: "Applies instantly — no restart needed. Deactivating switches back to Balanced.", impact: 4, recommended: true, added: 1 },
+  { id: "mouse_precision_off", category: "fps", title: "Disable mouse acceleration", description: "Turns off 'Enhance pointer precision' for 1:1 mouse movements — essential for aim.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\Control Panel\\Mouse"], detail: "Applies at your next sign-in.", impact: 3, recommended: true, added: 1 },
+  { id: "gpu_scheduling", category: "fps", title: "Hardware-accelerated GPU scheduling", description: "Hands GPU scheduling to a dedicated processor for lower latency (restart required).", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers"], detail: "Needs administrator approval (UAC) and a full restart.", impact: 4, recommended: true, added: 1 },
+  { id: "network_throttling", category: "network", title: "Disable network throttling", description: "Stops Windows from capping network traffic while multimedia plays.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\...\\Multimedia\\SystemProfile"], detail: "Removes the 10 packets/ms cap Windows applies while media plays.", impact: 3, recommended: false, added: 1 },
+  { id: "system_responsiveness", category: "network", title: "System responsiveness for games", description: "Reserves fewer CPU cycles for background tasks (20% → 10%).", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\...\\Multimedia\\SystemProfile"], detail: "Gives games more CPU headroom.", impact: 3, recommended: false, added: 1 },
+  { id: "games_priority", category: "network", title: "Games task priority", description: "Raises CPU/GPU priority and I/O bandwidth for the 'Games' scheduling class.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\...\\SystemProfile\\Tasks\\Games"], detail: "Priority=6, Scheduling Category=High, SFIO Priority=High.", impact: 3, recommended: false, added: 1 },
+  { id: "nagle_off", category: "network", title: "Disable Nagle's algorithm", description: "Sends small packets immediately instead of batching — can shave ping in some games.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\...\\Tcpip\\Parameters\\Interfaces"], detail: "Effect varies by game; most noticeable in older titles.", impact: 2, recommended: false, added: 1 },
+  { id: "animations_off", category: "qol", title: "Reduce window animations", description: "Disables minimise/restore animations and shortens menu delays.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\Control Panel\\Desktop\\WindowMetrics"], detail: "Makes the desktop feel snappier.", impact: 2, recommended: true, added: 1 },
+  { id: "startup_delay_off", category: "qol", title: "Remove startup app delay", description: "Removes Windows' staged delay when launching startup apps after sign-in.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\Explorer\\Serialize"], detail: "Your startup apps launch immediately.", impact: 3, recommended: true, added: 1 },
+  { id: "background_apps_off", category: "qol", title: "Disable background apps", description: "Stops store apps from running in the background when you're not using them.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\...\\BackgroundAccessApplications"], detail: "More CPU and RAM headroom for games.", impact: 3, recommended: true, added: 1 },
+  { id: "advertising_id_off", category: "privacy", title: "Disable advertising ID", description: "Stops Windows from generating an ad-tracking ID for apps.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\AdvertisingInfo"], detail: "No performance impact — just less tracking.", impact: 1, recommended: false, added: 1 },
+  { id: "input_personalization_off", category: "privacy", title: "Disable typing personalisation", description: "Stops Windows collecting your typing and inking history in the background.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\InputPersonalization"], detail: "Slightly less background chatter.", impact: 1, recommended: false, added: 1 },
+  { id: "tailored_experiences_off", category: "privacy", title: "Disable tailored experiences", description: "Stops Windows using diagnostic data to personalise tips and ads.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\Privacy"], detail: "Instant, no restart.", impact: 1, recommended: false, added: 1 },
+  { id: "diagnostic_data_off", category: "privacy", title: "Diagnostic data to minimum", description: "Sets the diagnostic data policy to the lowest level Windows allows.", badge: "advanced", needs_admin: true, needs_restart: false, keys: ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"], detail: "Needs administrator approval (UAC).", impact: 1, recommended: false, added: 1 },
+  { id: "ultimate_performance", category: "fps", title: "Ultimate Performance power plan", description: "Windows' hidden maximum-performance scheme — CPU stays ready, no idle downclocking mid-game.", badge: "advanced", needs_admin: false, needs_restart: false, keys: ["powercfg /setactive (Ultimate Performance)"], detail: "Your previous plan is snapshotted and Reset restores it exactly. Uses more power — best plugged in.", impact: 5, recommended: true, added: 2 },
+  { id: "core_parking_off", category: "fps", title: "Disable CPU core parking", description: "Keeps all cores awake so threads never wait for a parked core to wake.", badge: "advanced", needs_admin: false, needs_restart: false, keys: ["powercfg CPMINCORES=100"], detail: "Minimum unparked cores 100% via powercfg; originals snapshotted for Reset.", impact: 4, recommended: false, added: 2 },
+  { id: "fso_global_off", category: "fps", title: "Fullscreen optimizations off (global)", description: "Disables the borderless-fullscreen wrapper for every game — lower input latency.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\System\\GameConfigStore"], detail: "GameDVR_FSEBehaviorMode=2 for every game launched after.", impact: 4, recommended: true, added: 2 },
+  { id: "win32_priority", category: "fps", title: "Foreground app priority", description: "Gives the app in front (your game) a bigger share of CPU time slices.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl"], detail: "Win32PrioritySeparation=38. Needs admin; restart recommended.", impact: 4, recommended: false, added: 2 },
+  { id: "visual_effects_performance", category: "qol", title: "Visual effects: performance mode", description: "Turns off shadows, fading and taskbar animation so the desktop feels instant.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\...\\Explorer\\VisualEffects"], detail: "VisualFXSetting=2. Applies at next sign-in.", impact: 3, recommended: true, added: 2 },
+  { id: "transparency_off", category: "qol", title: "Disable transparency effects", description: "Stops the acrylic blur behind windows and taskbar — frees GPU time.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\Themes\\Personalize"], detail: "EnableTransparency=0.", impact: 2, recommended: false, added: 2 },
+  { id: "gamebar_panel_off", category: "fps", title: "Game Bar startup panel off", description: "Stops the Game Bar panel popping up when a game launches.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\Software\\Microsoft\\GameBar"], detail: "ShowStartupPanel=0. Win+G still works.", impact: 2, recommended: false, added: 2 },
+  { id: "usb_selective_suspend_off", category: "network", title: "USB selective suspend off", description: "Stops Windows powering down USB devices — no mouse/keyboard/controller dropouts.", badge: "advanced", needs_admin: false, needs_restart: false, keys: ["powercfg USB selective suspend=0"], detail: "Via powercfg; originals snapshotted for Reset.", impact: 2, recommended: false, added: 2 },
+  { id: "pcie_link_state_off", category: "fps", title: "PCIe link state power off", description: "Keeps the GPU's PCIe link at full speed instead of power-saving states.", badge: "advanced", needs_admin: false, needs_restart: false, keys: ["powercfg PCIe ASPM=0"], detail: "Via powercfg; originals snapshotted for Reset.", impact: 2, recommended: false, added: 2 },
+  { id: "delivery_optimization_off", category: "network", title: "Delivery Optimization sharing off", description: "Stops your PC uploading Windows Update files to other PCs in the background.", badge: "advanced", needs_admin: true, needs_restart: false, keys: ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"], detail: "DODownloadMode=0. Your own updates still download. Needs admin.", impact: 2, recommended: false, added: 2 },
+  { id: "sysmain_off", category: "qol", title: "SysMain (Superfetch) off", description: "Stops background preloading that causes disk/CPU spikes — best with an SSD.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\CurrentControlSet\\Services\\SysMain"], detail: "Service start Disabled. Needs admin + restart.", impact: 3, recommended: false, added: 2 },
+  { id: "search_indexing_off", category: "qol", title: "Windows Search indexing off", description: "Stops the indexer crawling your drive in the background during games.", badge: "advanced", needs_admin: true, needs_restart: true, keys: ["HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSearch"], detail: "Service start Disabled. Needs admin + restart.", impact: 3, recommended: false, added: 2 },
+  { id: "activity_history_off", category: "privacy", title: "Activity history off", description: "Stops Windows recording and uploading your app/file activity timeline.", badge: "advanced", needs_admin: true, needs_restart: false, keys: ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System"], detail: "Activity feed/publish/upload policies off. Needs admin.", impact: 1, recommended: false, added: 2 },
+  { id: "taskbar_end_task", category: "qol", title: "End task from taskbar", description: "Right-click a taskbar icon to kill a frozen app instantly, no Task Manager trip.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\TaskbarDeveloperSettings"], detail: "TaskbarEndTask=1 (Windows 11).", impact: 1, recommended: false, added: 2 },
+  { id: "show_file_extensions", category: "qol", title: "Show file extensions", description: "Always show .exe/.zip/.pdf in Explorer — safer and clearer.", badge: "safe", needs_admin: false, needs_restart: false, keys: ["HKCU\\...\\Explorer\\Advanced"], detail: "HideFileExt=0.", impact: 1, recommended: false, added: 2 },
+  { id: "classic_context_menu", category: "qol", title: "Classic right-click menu", description: "Full Windows 10-style context menu in Explorer, no extra 'Show more options' click.", badge: "safe", needs_admin: false, needs_restart: true, keys: ["HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-...}"], detail: "Windows 11 classic menu; Reset removes it.", impact: 1, recommended: false, added: 2 },
 ];
 
 let demoGames = [
-  { id: "steam-1", name: "Cyberpunk 2077", exe_name: "Cyberpunk2077.exe", source: "Steam", running: true, tweaks: { disable_cpu0: false, disable_ecores: false, disable_smt: false, fso_off: true } },
-  { id: "steam-2", name: "Rocket League", exe_name: "RocketLeague.exe", source: "Steam", running: false, tweaks: { disable_cpu0: true, disable_ecores: false, disable_smt: false, fso_off: false } },
-  { id: "epic-1", name: "Fortnite", exe_name: "FortniteClient-Win64-Shipping.exe", source: "Epic", running: false, tweaks: { disable_cpu0: false, disable_ecores: true, disable_smt: false, fso_off: false } },
-  { id: "riot-1", name: "VALORANT", exe_name: "VALORANT-Win64-Shipping.exe", source: "Riot", running: false, tweaks: { disable_cpu0: false, disable_ecores: false, disable_smt: false, fso_off: true } },
+  { id: "steam-1", name: "Cyberpunk 2077", exe_name: "Cyberpunk2077.exe", exe_path: "C:\\Games\\Cyberpunk 2077\\Cyberpunk2077.exe", source: "Steam", running: true, tweaks: { disable_cpu0: false, disable_ecores: false, disable_smt: false, fso_off: false } },
+  { id: "steam-2", name: "Rocket League", exe_name: "RocketLeague.exe", exe_path: "C:\\Games\\RocketLeague\\RocketLeague.exe", source: "Steam", running: false, tweaks: { disable_cpu0: false, disable_ecores: false, disable_smt: false, fso_off: false } },
+  { id: "epic-1", name: "Fortnite", exe_name: "FortniteClient-Win64-Shipping.exe", exe_path: "C:\\Games\\Fortnite\\FortniteClient-Win64-Shipping.exe", source: "Epic", running: false, tweaks: { disable_cpu0: false, disable_ecores: false, disable_smt: false, fso_off: false } },
+  { id: "riot-1", name: "VALORANT", exe_name: "VALORANT-Win64-Shipping.exe", exe_path: "C:\\Games\\VALORANT\\VALORANT-Win64-Shipping.exe", source: "Riot", running: false, tweaks: { disable_cpu0: false, disable_ecores: false, disable_smt: false, fso_off: false } },
 ];
 
-let demoTweakStates = {
-  windows_game_mode: true,
-  game_dvr_off: true,
-  power_plan_high: false,
-  mouse_precision_off: false,
-  gpu_scheduling: false,
-  network_throttling: false,
-  system_responsiveness: false,
-  games_priority: false,
-  nagle_off: false,
-  animations_off: false,
-  startup_delay_off: true,
-  background_apps_off: false,
-  advertising_id_off: true,
-  input_personalization_off: false,
-  tailored_experiences_off: false,
-  diagnostic_data_off: false,
-};
+let demoTweakStates = {}; // fresh install: every optimization OFF
 
 const demoAddPool = ["Elden Ring", "Hades II", "Baldur's Gate 3", "Apex Legends"];
 
@@ -404,7 +439,14 @@ async function demoInvoke(cmd, args = {}) {
     case "load_settings":
       return { ...demoSettings };
     case "save_settings":
-      return args.newSettings;
+      Object.assign(demoSettings, args.newSettings);
+      return { ...demoSettings };
+    case "get_icons": {
+      // Preview has no real exes to extract from: letter fallback.
+      const out = {};
+      for (const path of args.paths || []) out[path] = null;
+      return out;
+    }
     case "get_app_info":
       return { name: "Optimakerpro", version: APP_VERSION, os: detectedOs || "windows", arch: "x86_64" };
     case "get_system_info":
@@ -423,14 +465,14 @@ async function demoInvoke(cmd, args = {}) {
       };
     case "top_processes":
       return [
-        { name: "Cyberpunk2077.exe", memory_bytes: 3_140_000_000 },
-        { name: "chrome.exe", memory_bytes: 2_140_000_000 },
-        { name: "msedge.exe", memory_bytes: 1_510_000_000 },
-        { name: "code.exe", memory_bytes: 980_000_000 },
-        { name: "discord.exe", memory_bytes: 640_000_000 },
-        { name: "explorer.exe", memory_bytes: 310_000_000 },
-        { name: "steam.exe", memory_bytes: 290_000_000 },
-        { name: "spotify.exe", memory_bytes: 180_000_000 },
+        { name: "Cyberpunk2077.exe", memory_bytes: 3_140_000_000, instances: 1, exe_path: "C:\\Games\\Cyberpunk 2077\\Cyberpunk2077.exe", mem_share_pct: 18.5 },
+        { name: "chrome.exe", memory_bytes: 2_140_000_000, instances: 12, exe_path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", mem_share_pct: 12.6 },
+        { name: "msedge.exe", memory_bytes: 1_510_000_000, instances: 6, exe_path: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", mem_share_pct: 8.9 },
+        { name: "code.exe", memory_bytes: 980_000_000, instances: 4, exe_path: "C:\\Users\\you\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe", mem_share_pct: 5.8 },
+        { name: "discord.exe", memory_bytes: 640_000_000, instances: 3, exe_path: "C:\\Users\\you\\AppData\\Local\\Discord\\Discord.exe", mem_share_pct: 3.8 },
+        { name: "explorer.exe", memory_bytes: 310_000_000, instances: 1, exe_path: "C:\\Windows\\explorer.exe", mem_share_pct: 1.8 },
+        { name: "steam.exe", memory_bytes: 290_000_000, instances: 2, exe_path: "C:\\Program Files (x86)\\Steam\\steam.exe", mem_share_pct: 1.7 },
+        { name: "spotify.exe", memory_bytes: 180_000_000, instances: 2, exe_path: "C:\\Users\\you\\AppData\\Roaming\\Spotify\\Spotify.exe", mem_share_pct: 1.1 },
       ];
     case "scan_junk":
       return { cancelled: false, items: [
@@ -506,8 +548,8 @@ async function demoInvoke(cmd, args = {}) {
     }
     case "set_game_mode": {
       const presets = {
-        balanced: ["windows_game_mode", "game_dvr_off"],
-        performance: ["windows_game_mode", "game_dvr_off", "power_plan_high", "startup_delay_off", "background_apps_off"],
+        balanced: ["windows_game_mode", "game_dvr_off", "fso_global_off"],
+        performance: ["windows_game_mode", "game_dvr_off", "fso_global_off", "ultimate_performance", "startup_delay_off", "background_apps_off", "visual_effects_performance"],
       };
       if (args.mode === "custom") {
         // Custom touches nothing (mirrors the backend no-op).
@@ -610,7 +652,8 @@ function openSettings() {
   const overlay = $("#settingsOverlay");
   if (!overlay) return;
   state.settingsOpen = true;
-  overlay.classList.remove("hidden");
+  overlay.classList.remove("hidden", "closing");
+  void overlay.offsetWidth;
   const search = $("#settingsSearch");
   if (search) setTimeout(() => search.focus(), 80);
 }
@@ -619,7 +662,7 @@ function closeSettings() {
   const overlay = $("#settingsOverlay");
   if (!overlay) return;
   state.settingsOpen = false;
-  overlay.classList.add("hidden");
+  closeWithAnimation(overlay);
   const search = $("#settingsSearch");
   if (search) search.value = "";
   applySettingsSearch("");
@@ -662,14 +705,55 @@ async function loadSettings() {
   try { syncSettingUI(); } catch (e) { console.error("syncSettingUI failed", e); }
 }
 
+let savedIndicatorTimer = null;
+function showSaved(text, kind = "") {
+  const el = $("#savedIndicator");
+  if (!el) return;
+  el.textContent = text;
+  el.className = `saved-indicator show ${kind}`;
+  clearTimeout(savedIndicatorTimer);
+  if (text) {
+    savedIndicatorTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+}
+
 function persistSettings() {
   const payload = { newSettings: state.settings };
+  showSaved("Saving…");
   return invoke("save_settings", payload)
-    .then(() => true)
+    .then((saved) => {
+      if (saved && typeof saved === "object") state.settings = { ...state.settings, ...saved };
+      showSaved("Saved ✓", "good");
+      return true;
+    })
     .catch((e) => {
+      showSaved("Couldn't save", "err");
       toast("Couldn't save settings", { body: String(e), kind: "err" });
       return false;
     });
+}
+
+/* Theme: light / dark / device (device follows the OS live). */
+function applyTheme() {
+  const setting = state.settings?.theme || "device";
+  const prefersDark =
+    typeof window !== "undefined" && window.matchMedia
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : true;
+  const resolved = window.OPMLogic
+    ? window.OPMLogic.resolveTheme(setting, prefersDark)
+    : setting === "light"
+      ? "light"
+      : "dark";
+  document.documentElement.dataset.theme = resolved;
+  document.body.classList.toggle("theme-light", resolved === "light");
+  $$("#themeTabs .theme-tab").forEach((t) =>
+    t.classList.toggle("active", t.dataset.theme === setting)
+  );
+  const textSize = state.settings?.textSize || "normal";
+  document.documentElement.dataset.textSize = textSize;
+  const sel = $("#textSize");
+  if (sel) sel.value = textSize;
 }
 
 /* Every switch gets a visible On/Off word — state must never be
@@ -700,9 +784,33 @@ function syncSettingUI() {
   syncModePills();
   $("#cleanupInterval").value = String(s.cleanupIntervalHours);
   document.body.classList.toggle("no-anim", !!s.reduceAnimations);
+  state.tweakView = s.tweakView || "recommended";
+  state.tweakSort = s.tweakSort || "recommended";
+  state.gameCat = s.tweakCategory || "all";
+  $$("#viewTabs .view-tab").forEach((t) =>
+    t.classList.toggle("active", t.dataset.view === state.tweakView)
+  );
+  $$("#catTabs .cat-tab").forEach((t) =>
+    t.classList.toggle("active", t.dataset.cat === state.gameCat)
+  );
+  const sortSel = $("#tweakSort");
+  if (sortSel) sortSel.value = state.tweakSort;
+  const restoreCheck = $("#restorePointCheck");
+  if (restoreCheck) restoreCheck.checked = !!s.restorePointFirst;
+  applyTheme();
 }
 
 async function toggleSetting(key) {
+  if (!state.settings || state.busySettings.has(key)) return;
+  state.busySettings.add(key);
+  try {
+    await toggleSettingInner(key);
+  } finally {
+    state.busySettings.delete(key);
+  }
+}
+
+async function toggleSettingInner(key) {
   if (!state.settings) return;
   if ((key === "autoMemoryBoost" || key === "launchOnStartup") && state.platform.id !== "windows") return;
   state.settings[key] = !state.settings[key];
@@ -720,6 +828,8 @@ async function toggleSetting(key) {
     silentMode: "Silent / Game Mode",
     launchOnStartup: "Launch on startup",
     reduceAnimations: "Reduce animations",
+    confirmBeforeClean: "Ask before cleaning",
+    restorePointFirst: "Restore point before Optimize",
   };
   toast(`${names[key] || key} ${state.settings[key] ? "enabled" : "disabled"}`, {
     kind: state.settings[key] ? "good" : "",
@@ -944,7 +1054,7 @@ function renderOptimizeToggle() {
     ? "Scan first — nothing runs until you ask. Then one press applies the optimizations; press again to reset everything back."
     : selectedOptIds().length
       ? `${selectedOptIds().length} optimizations selected below. One press applies them once; your originals are saved for Reset.`
-      : "Scan complete. Tick at least one optimization below to enable Optimize.";
+      : "Scan complete. Tick the optimizations you want below — your ticks are saved. Nothing is on until you press Optimize.";
 }
 
 function renderFindings() {
@@ -1010,7 +1120,11 @@ function renderFindings() {
     renderOptimizeToggle();
     return;
   }
-  const pending = state.catalog.filter((d) => !state.tweakStates[d.id]?.active);
+  const pending = window.OPMLogic.sortTweaks(
+    state.catalog.filter((d) => !state.tweakStates[d.id]?.active),
+    { view: "all", sort: "recommended", category: "all" }
+  );
+  const savedSelection = new Set(state.settings?.selectedTweaks || []);
   const already = state.catalog.length - pending.length;
   title.textContent = pending.length
     ? `Optimizations ready to apply${already ? ` · ${already} already active` : ""}`
@@ -1023,7 +1137,7 @@ function renderFindings() {
         (d) => `
       <li>
         <label class="opt-row">
-          <input type="checkbox" data-id="${esc(d.id)}" ${d.badge === "safe" ? "checked" : ""} aria-label="Include ${esc(d.title)}" />
+          <input type="checkbox" data-id="${esc(d.id)}" ${savedSelection.has(d.id) ? "checked" : ""} aria-label="Include ${esc(d.title)}" />
           <span class="opt-text"><strong>${esc(d.title)}</strong><span>${esc(categoryLabel(d.category))}${d.needs_admin ? " · admin" : ""}${d.needs_restart ? " · restart" : ""}</span></span>
           <span class="badge ${d.badge}">${d.badge === "safe" ? "Safe" : "Advanced"}</span>
         </label>
@@ -1031,7 +1145,15 @@ function renderFindings() {
       )
       .join("");
     list.querySelectorAll('input[type="checkbox"]').forEach((cb) =>
-      cb.addEventListener("change", renderOptimizeToggle)
+      cb.addEventListener("change", () => {
+        // Every tick is saved and restored exactly after restart.
+        // Fresh install: nothing ticked until the user chooses.
+        if (state.settings) {
+          state.settings.selectedTweaks = selectedOptIds();
+          persistSettings();
+        }
+        renderOptimizeToggle();
+      })
     );
   }
   renderOptimizeToggle();
@@ -1210,7 +1332,7 @@ async function toggleOptimize() {
       if (!ids.length) return;
       // Offered restore point: real attempt, honest failure, and the
       // user decides whether to continue without one.
-      if ($("#restorePointCheck")?.checked && state.platform.id === "windows") {
+      if ((state.settings?.restorePointFirst || $("#restorePointCheck")?.checked) && state.platform.id === "windows") {
         label.textContent = "Creating a system restore point — Windows will ask for permission…";
         try {
           const msg = await invoke("create_restore_point");
@@ -1367,6 +1489,17 @@ async function cleanSelected() {
   const btn = $("#cleanBtn");
   const ids = selectedIds();
   if (!ids.length || state.cleaning) return;
+  if (state.settings?.confirmBeforeClean && !ids.includes("recycle_bin")) {
+    const total = (state.junk || [])
+      .filter((i) => ids.includes(i.id))
+      .reduce((a, b) => a + b.size_bytes, 0);
+    const ok = await confirmDialog(
+      "Clean selected junk?",
+      `This permanently deletes ${fmtBytes(total)} across ${ids.length} categories. It cannot be undone.`,
+      "Clean now"
+    );
+    if (!ok) return;
+  }
   if (ids.includes("recycle_bin")) {
     const bin = (state.junk || []).find((i) => i.id === "recycle_bin");
     const ok = await confirmDialog(
@@ -1471,16 +1604,27 @@ async function refreshPerformancePage() {
     const list = $("#procList");
     const max = Math.max(...procs.map((p) => p.memory_bytes), 1);
     list.innerHTML = procs
-      .map(
-        (p, i) => `
+      .map((p, i) => {
+        const details = [
+          p.instances > 1 ? `${p.instances} processes` : "1 process",
+          p.mem_share_pct ? `${p.mem_share_pct.toFixed(1)}% of RAM` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return `
       <li>
         <span class="proc-rank">${i + 1}</span>
-        <span class="proc-name">${esc(p.name)}</span>
+        <span class="proc-icon" data-icon-path="${esc(p.exe_path || "")}" title="${esc(p.exe_path || p.name)}">${esc(p.name.charAt(0).toUpperCase())}</span>
+        <span class="proc-main">
+          <span class="proc-name" title="${esc(p.exe_path || p.name)}">${esc(p.name)}</span>
+          <span class="proc-sub">${esc(details)}${p.exe_path ? ` · ${esc(p.exe_path)}` : ""}</span>
+        </span>
         <span class="proc-bar"><span class="bar" style="width:90px"><i style="width:${Math.max(4, (p.memory_bytes / max) * 100)}%"></i></span></span>
         <span class="proc-mem">${esc(fmtBytes(p.memory_bytes))}</span>
-      </li>`
-      )
+      </li>`;
+      })
       .join("");
+    loadIcons(procs.map((p) => p.exe_path));
   } catch (e) {
     $("#procList").innerHTML = `<li class="list-empty">Could not read processes: ${esc(String(e))}</li>`;
   }
@@ -1636,6 +1780,30 @@ function categoryLabel(cat) {
   }[cat] || cat;
 }
 
+/* Real exe icons, batched: one get_icons call per render for the
+   paths not already cached. Letter tile stays when extraction fails
+   (preview mode / non-Windows) — never a fake logo. */
+async function loadIcons(paths) {
+  const wanted = [...new Set((paths || []).filter(Boolean))].filter(
+    (path) => !(path in state.iconCache)
+  );
+  if (wanted.length) {
+    try {
+      const icons = await withTimeout(invoke("get_icons", { paths: wanted }), 15000);
+      for (const path of wanted) state.iconCache[path] = icons?.[path] || null;
+    } catch {
+      for (const path of wanted) state.iconCache[path] = null;
+    }
+  }
+  document.querySelectorAll("[data-icon-path]").forEach((el) => {
+    const uri = state.iconCache[el.dataset.iconPath];
+    if (uri && !el.querySelector("img")) {
+      el.classList.add("has-icon");
+      el.innerHTML = `<img src="${uri}" alt="" draggable="false" />`;
+    }
+  });
+}
+
 function renderGames() {
   const row = $("#gamesRow");
   const cards = state.games
@@ -1643,7 +1811,7 @@ function renderGames() {
       const hue = hueFromString(g.name);
       return `
       <div class="card game-card ${g.running ? "running" : ""}" data-id="${esc(g.id)}">
-        <div class="game-avatar" style="--h:${hue}">${esc(g.name.charAt(0).toUpperCase())}</div>
+        <div class="game-avatar" style="--h:${hue}" data-icon-path="${esc(g.exe_path || "")}" title="${esc(g.exe_path || g.exe_name || "")}">${esc(g.name.charAt(0).toUpperCase())}</div>
         <div class="game-meta">
           <strong title="${esc(g.name)}">${esc(g.name)}</strong>
           <span class="game-src">${esc(g.source)}${g.running ? ' <span class="running-dot"></span>' : ""}</span>
@@ -1669,6 +1837,7 @@ function renderGames() {
       try {
         await invoke("remove_game", { id });
         await refreshGameData();
+        showSaved("Saved ✓", "good");
         toast("Removed from My Games", { kind: "good" });
       } catch (e) {
         toast("Couldn't remove", { body: String(e), kind: "err" });
@@ -1676,6 +1845,7 @@ function renderGames() {
     });
   });
   $("#addGameCard").addEventListener("click", addGame);
+  loadIcons(state.games.map((g) => g.exe_path));
 }
 
 async function addGame() {
@@ -1689,6 +1859,7 @@ async function addGame() {
       if (!path) return;
       await invoke("add_game_from_path", { path });
       await refreshGameData();
+      showSaved("Saved ✓", "good");
       toast("Game added", { kind: "good" });
     } catch (e) {
       toast("Couldn't add game", { body: String(e), kind: "err" });
@@ -1709,9 +1880,23 @@ async function addGame() {
 
 function renderTweaks() {
   const grid = $("#tweaksGrid");
-  const items = state.catalog.filter((d) => state.gameCat === "all" || d.category === state.gameCat);
+  const items = window.OPMLogic.sortTweaks(state.catalog, {
+    view: state.tweakView,
+    sort: state.tweakSort,
+    category: state.gameCat,
+  });
+  const title = $("#tweaksTitle");
+  if (title) {
+    title.textContent =
+      state.tweakView === "all" ? "All optimizations" : "Recommended optimizations";
+  }
+  const count = $("#tweaksCount");
+  if (count) {
+    const active = state.catalog.filter((d) => state.tweakStates[d.id]?.active).length;
+    count.textContent = `${items.length} shown · ${active} of ${state.catalog.length} active`;
+  }
   if (!items.length) {
-    grid.innerHTML = `<div class="card tweak-card"><p class="muted">No optimizations in this category.</p></div>`;
+    grid.innerHTML = `<div class="card tweak-card"><p class="muted">No optimizations in this list/category.</p></div>`;
     return;
   }
   grid.innerHTML = items
@@ -1721,6 +1906,8 @@ function renderTweaks() {
         `<span class="chip-cat">${esc(categoryLabel(d.category))}</span>`,
         `<span class="badge ${d.badge}">${d.badge === "safe" ? "Safe" : "Advanced"}</span>`,
         d.needs_admin ? `<span class="badge admin">Admin</span>` : "",
+        d.added >= 2 ? `<span class="badge new">New</span>` : "",
+        `<span class="impact" title="Expected impact">${"●".repeat(d.impact || 0)}${"○".repeat(5 - (d.impact || 0))}</span>`,
         st.active && d.needs_restart ? `<span class="badge restart">Restart needed</span>` : "",
       ].join("");
       return `
@@ -1756,7 +1943,16 @@ function renderTweaks() {
 
 async function toggleTweak(id) {
   const def = state.catalog.find((d) => d.id === id);
-  if (!def) return;
+  if (!def || state.busyTweaks.has(id)) return;
+  state.busyTweaks.add(id);
+  try {
+    await toggleTweakInner(id, def);
+  } finally {
+    state.busyTweaks.delete(id);
+  }
+}
+
+async function toggleTweakInner(id, def) {
   const current = state.tweakStates[id]?.active || false;
   const enabling = !current;
 
@@ -1775,6 +1971,7 @@ async function toggleTweak(id) {
       state.tweakStates[s.id] = s;
     });
     summarizeTweakResults(states, enabling, def.title);
+    showSaved("Saved ✓", "good");
     renderTweaks();
   } catch (e) {
     toast("Couldn't apply", { body: String(e), kind: "err" });
@@ -1919,6 +2116,7 @@ function openGameTweaks(gameId) {
       }
       closeModal();
       await refreshGameData();
+      showSaved("Saved ✓", "good");
       toast("Tweaks activated", {
         kind: "good",
         body: game.running
@@ -1982,8 +2180,8 @@ async function switchMode(mode) {
     renderTweaks();
     if (mode !== "custom") {
       const presetIds = {
-        balanced: ["windows_game_mode", "game_dvr_off"],
-        performance: ["windows_game_mode", "game_dvr_off", "power_plan_high", "startup_delay_off", "background_apps_off"],
+        balanced: ["windows_game_mode", "game_dvr_off", "fso_global_off"],
+        performance: ["windows_game_mode", "game_dvr_off", "fso_global_off", "ultimate_performance", "startup_delay_off", "background_apps_off", "visual_effects_performance"],
       }[mode] || [];
       const activeCount = states.filter((s) => presetIds.includes(s.id) && s.active).length;
       toast(`${mode.charAt(0).toUpperCase() + mode.slice(1)} mode`, {
@@ -2336,8 +2534,71 @@ function wire() {
     tab.addEventListener("click", () => {
       state.gameCat = tab.dataset.cat;
       $$("#catTabs .cat-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      if (state.settings) {
+        state.settings.tweakCategory = state.gameCat;
+        persistSettings();
+      }
       renderTweaks();
     });
+  });
+  $$("#viewTabs .view-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      state.tweakView = tab.dataset.view;
+      $$("#viewTabs .view-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      if (state.settings) {
+        state.settings.tweakView = state.tweakView;
+        persistSettings();
+      }
+      renderTweaks();
+    });
+  });
+  $("#tweakSort")?.addEventListener("change", (e) => {
+    state.tweakSort = e.target.value;
+    if (state.settings) {
+      state.settings.tweakSort = state.tweakSort;
+      persistSettings();
+    }
+    renderTweaks();
+  });
+
+  // Appearance: theme tabs + text size, saved like everything else.
+  $$("#themeTabs .theme-tab").forEach((tab) => {
+    tab.addEventListener("click", async () => {
+      if (!state.settings) return;
+      const previous = state.settings.theme;
+      state.settings.theme = tab.dataset.theme;
+      applyTheme();
+      const saved = await persistSettings();
+      if (!saved) {
+        state.settings.theme = previous;
+        applyTheme();
+      }
+    });
+  });
+  $("#textSize")?.addEventListener("change", async (e) => {
+    if (!state.settings) return;
+    const previous = state.settings.textSize;
+    state.settings.textSize = e.target.value;
+    applyTheme();
+    const saved = await persistSettings();
+    if (!saved) {
+      state.settings.textSize = previous;
+      applyTheme();
+    }
+  });
+  // Device theme follows the OS live, no restart.
+  if (window.matchMedia) {
+    window
+      .matchMedia("(prefers-color-scheme: dark)")
+      .addEventListener?.("change", () => {
+        if ((state.settings?.theme || "device") === "device") applyTheme();
+      });
+  }
+  $("#restorePointCheck")?.addEventListener("change", (e) => {
+    if (!state.settings) return;
+    state.settings.restorePointFirst = e.target.checked;
+    persistSettings();
+    syncSettingUI();
   });
 
   // Settings
